@@ -4929,13 +4929,15 @@ def('RENDERSTATS', [], async (c) => {
   const log = v.frameLog || [], by = new Map();
   for (const [, k, ms] of log) { const a = by.get(k) || []; a.push(ms); by.set(k, a); }
   for (const [k, a] of by) { const s2 = [...a].sort((x, y) => x - y); c.print(`  ${k}: ${a.length} · median ${s2[s2.length >> 1]} ms · worst ${s2[s2.length - 1]} ms`); }
-  const slow = log.filter(([, , ms]) => ms > 100).slice(-12);
-  if (slow.length) c.print('  slow redraws: ' + slow.map(([t0, k, ms, part]) => `${k} ${ms} ms @${(t0 / 1000).toFixed(1)}s${part ? ` (script ${part.script} ms${part.up ? `, ${part.up[0]} uploads ${part.up[1]} ms` : ''}${part.heap != null ? `, heap ${part.heap >= 0 ? '+' : ''}${part.heap} MB` : ''})` : ''}`).join(', '));
+  const slow = log.filter(([, , ms]) => ms > 80).slice(-20);
+  if (slow.length) c.print('  slow redraws: ' + slow.map(([t0, k, ms, part]) => `${k} ${ms} ms @${(t0 / 1000).toFixed(1)}s${part?.pick != null ? ` (pick ${part.pick} ms)` : ''}${part && part.script != null ? ` (script ${part.script} ms${part.up ? `, ${part.up[0]} uploads ${part.up[1]} ms` : ''}${part.heap != null ? `, heap ${part.heap >= 0 ? '+' : ''}${part.heap} MB` : ''})` : ''}`).join(', '));
   if (performance.memory) c.print(`Heap: ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB of ${Math.round(performance.memory.jsHeapSizeLimit / 1048576)} MB`);
   const lt = v.longTasks || [];
   c.print(`Long tasks: ${lt.length}${lt.length ? ` · worst ${Math.max(...lt.map((x) => x[1]))} ms · total ${lt.reduce((n, x) => n + x[1], 0)} ms · last: ${lt.slice(-10).map(([t0, d]) => `${d} ms @${(t0 / 1000).toFixed(1)}s`).join(', ')}` : ''}`);
+  const lf = (v.longFrames || []).slice(-15);
+  if (lf.length) { c.print('Long frames (which scripts):'); for (const [t0, d, rs, sc] of lf) c.print(`  @${(t0 / 1000).toFixed(1)}s ${d} ms${rs ? ` (render at +${rs})` : ''}: ${sc.join(' | ') || 'no script (layout, paint or the card)'}`); }
   c.print(`Now @${(performance.now() / 1000).toFixed(1)}s. The counts start again from here.`);
-  v.frameLog = []; v.longTasks = [];
+  v.frameLog = []; v.longTasks = []; v.longFrames = [];
 }, { help: 'How the screen is drawn here (graphics card or canvas) and how long the redraws took since the last report', noRepeat: true, keepSelection: true });
 def('REGENALL', ['REA'], async (c) => { const n = c.host.regen?.(true) ?? 0; c.print(t('cmd.regenall.done', { n })); }, { helpKey: 'cmd.regen.help_all', noRepeat: true, keepSelection: true });
 
