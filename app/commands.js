@@ -4480,6 +4480,13 @@ def('ZOOM', ['Z'], async (c) => {
 // REGEN / REGENALL (0.7 CAD-REGEN): the pictures are rebuilt from the drawing (the drawing itself is not changed, no undo step)
 def('REGEN', ['RE'], async (c) => { c.host.regen?.(false); c.print(t('cmd.regen.done')); }, { helpKey: 'cmd.regen.help', noRepeat: true, keepSelection: true });
 // RENDERSTATS: how the screen is being drawn here — the graphics card or the canvas (and why), and the redraws and long tasks since the last report
+// GLCARD: the graphics card draws the lines and fills, or the canvas does (for comparing the two where one is slow)
+def('GLCARD', [], async (c) => {
+  const v = globalThis.cadcraft?.view;
+  if (!v) return;
+  v.gl = v.gl === false ? undefined : false; v.glSlowKey = null; v.slowKey = null; v.invalidate(true);
+  c.print(`Graphics card: ${v.gl === false ? 'off — the canvas draws' : v.glOn() ? 'on' : 'asked for, but ' + (v.glWhyNot() || 'not available')}`);
+}, { help: 'Turn the graphics card drawing off or on (the canvas draws instead)', noRepeat: true, keepSelection: true });
 def('RENDERSTATS', [], async (c) => {
   const v = globalThis.cadcraft?.view;
   if (!v) { c.print('RENDERSTATS: no view'); return; }
