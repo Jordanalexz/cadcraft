@@ -138,7 +138,9 @@ export class View {
     this.bctx = base.getContext('2d'); this.octx = over.getContext('2d');
     this.cx = 0; this.cy = 0; this.zoom = 1;
     // RENDERSTATS: the last redraws (kind, ms) and the page's long tasks, for a report from inside the app
-    this.frameLog = []; this.longTasks = [];
+    this.frameLog = []; this.longTasks = []; this.longFrames = [];
+    // …and which scripts a long frame ran (Long Animation Frames: the function, its file and what started it)
+    try { if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (e.duration < 150) continue; const sc = [...(e.scripts || [])].sort((a, b) => b.duration - a.duration).slice(0, 3).map((x) => `${x.invoker || x.invokerType || '?'}${x.sourceFunctionName ? ' ' + x.sourceFunctionName : ''} (${String(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition ?? ''}) ${Math.round(x.duration)} ms`); this.longFrames.push([Math.round(e.startTime), Math.round(e.duration), Math.round(e.renderStart ? e.renderStart - e.startTime : 0), sc]); if (this.longFrames.length > 60) this.longFrames.shift(); } }).observe({ type: 'long-animation-frame', buffered: true }); } catch { /* no LoAF here */ }
     try { if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) new PerformanceObserver((l) => { for (const e of l.getEntries()) { this.longTasks.push([Math.round(e.startTime), Math.round(e.duration)]); if (this.longTasks.length > 200) this.longTasks.shift(); } }).observe({ type: 'longtask' }); } catch { /* no long tasks here */ }
     this.tw = 0;                // the view's turn (radians, DR.8: PLAN / UCSFOLLOW): the world turned by −tw on screen
     this.w = 1; this.h = 1; this.dpr = 1;
@@ -966,7 +968,9 @@ export class View {
       }
       this.dirtyBase = false;
     }
+    const to = performance.now();
     this.renderOver();
+    const om = performance.now() - to; if (om > 30) this.logFrame('overlay', to, om);   // RENDERSTATS: hover and selection outlines, grips, snaps
   }
 
   /** RENDERSTATS: one redraw — its kind and ms (script; a full redraw to the next frame). */
