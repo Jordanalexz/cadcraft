@@ -4930,7 +4930,8 @@ def('RENDERSTATS', [], async (c) => {
   for (const [, k, ms] of log) { const a = by.get(k) || []; a.push(ms); by.set(k, a); }
   for (const [k, a] of by) { const s2 = [...a].sort((x, y) => x - y); c.print(`  ${k}: ${a.length} · median ${s2[s2.length >> 1]} ms · worst ${s2[s2.length - 1]} ms`); }
   const slow = log.filter(([, , ms]) => ms > 100).slice(-12);
-  if (slow.length) c.print('  slow redraws: ' + slow.map(([t0, k, ms]) => `${k} ${ms} ms @${(t0 / 1000).toFixed(1)}s`).join(', '));
+  if (slow.length) c.print('  slow redraws: ' + slow.map(([t0, k, ms, part]) => `${k} ${ms} ms @${(t0 / 1000).toFixed(1)}s${part ? ` (script ${part.script} ms${part.up ? `, ${part.up[0]} uploads ${part.up[1]} ms` : ''}${part.heap != null ? `, heap ${part.heap >= 0 ? '+' : ''}${part.heap} MB` : ''})` : ''}`).join(', '));
+  if (performance.memory) c.print(`Heap: ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB of ${Math.round(performance.memory.jsHeapSizeLimit / 1048576)} MB`);
   const lt = v.longTasks || [];
   c.print(`Long tasks: ${lt.length}${lt.length ? ` · worst ${Math.max(...lt.map((x) => x[1]))} ms · total ${lt.reduce((n, x) => n + x[1], 0)} ms · last: ${lt.slice(-10).map(([t0, d]) => `${d} ms @${(t0 / 1000).toFixed(1)}s`).join(', ')}` : ''}`);
   c.print(`Now @${(performance.now() / 1000).toFixed(1)}s. The counts start again from here.`);

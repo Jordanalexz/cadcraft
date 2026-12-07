@@ -1062,6 +1062,7 @@ export class View {
       else {
         clearTimeout(this._restTimer); this._restTimer = 0;
         const t0 = performance.now(), gl = this.glOn() ? this._gl : null, was = this.lastFull;
+        const up0 = gl?.stats ? [gl.stats.uploads, gl.stats.upMs] : null, heap0 = performance.memory?.usedJSHeapSize || 0;   // RENDERSTATS: what a slow one spent
         gl?.begin();
         try { this.renderBase(); } finally { gl?.end(); }
         this.lastBaseMs = performance.now() - t0;
@@ -1073,7 +1074,7 @@ export class View {
         const zoomed = !!full && !!was && was.key === full.key && was.zoom !== full.zoom && !gl.uploaded;
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
           this.drawMs = Math.max(this.lastBaseMs, performance.now() - t0);
-          this.logFrame(gl ? 'full-gl' : 'full-canvas', t0, this.drawMs);
+          this.logFrame(gl ? 'full-gl' : 'full-canvas', t0, this.drawMs, { script: Math.round(this.lastBaseMs), up: up0 && gl?.stats ? [gl.stats.uploads - up0[0], Math.round(gl.stats.upMs - up0[1])] : null, heap: heap0 ? Math.round(((performance.memory?.usedJSHeapSize || 0) - heap0) / 1048576) : null });
           if (zoomed) { this.slowRuns = this.drawMs > GL_MOVE_MS ? (this.slowRuns || 0) + 1 : 0; this.slowKey = this.slowRuns >= 2 ? full.key : null; }
         });
       }
@@ -1083,7 +1084,7 @@ export class View {
   }
 
   /** RENDERSTATS: one redraw — its kind and ms (script; a full redraw to the next frame). */
-  logFrame(kind, t0, ms = performance.now() - t0) { this.frameLog.push([Math.round(t0), kind, Math.round(ms)]); if (this.frameLog.length > 300) this.frameLog.shift(); }
+  logFrame(kind, t0, ms = performance.now() - t0, part = null) { this.frameLog.push([Math.round(t0), kind, Math.round(ms), part]); if (this.frameLog.length > 300) this.frameLog.shift(); }
 
   /** What the last full picture depends on besides where the view is (a moved picture is shown only while all of it is the same). */
   moveKey() {
