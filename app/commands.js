@@ -4919,6 +4919,23 @@ def('ZOOM', ['Z'], async (c) => {
 
 // REGEN / REGENALL (0.7 CAD-REGEN): the pictures are rebuilt from the drawing (the drawing itself is not changed, no undo step)
 def('REGEN', ['RE'], async (c) => { c.host.regen?.(false); c.print(t('cmd.regen.done')); }, { helpKey: 'cmd.regen.help', noRepeat: true, keepSelection: true });
+// RENDERSTATS: how the screen is being drawn here — the graphics card or the canvas (and why), and the redraws and long tasks since the last report
+def('RENDERSTATS', [], async (c) => {
+  const v = globalThis.cadcraft?.view;
+  if (!v) { c.print('RENDERSTATS: no view'); return; }
+  const info = v.glInfo?.(), why = v.glWhyNot?.() || '';
+  c.print(`Card: ${v.glOn?.() ? 'on' : 'off' + (why ? ' — ' + why : '')}${info ? ` · ${info.renderer} · multiDraw ${info.multiDraw} · ${info.pages} pages ${(info.bytes / 1048576).toFixed(1)} MB` : ''}`);
+  c.print(`Screen: ${v.w}×${v.h} at ${v.dpr} (canvas ${v.base.width}×${v.base.height}) · zoom ${(+v.zoom).toPrecision(4)} · last full ${Math.round(v.lastBaseMs || 0)} ms script, ${Math.round(v.drawMs || 0)} ms to the frame · zoom live on card ${v.glMove === false ? 'off' : 'on'}${v.slowKey ? ' · texts slow' : ''}${v.glSlowKey ? ' · card slow' : ''}`);
+  const log = v.frameLog || [], by = new Map();
+  for (const [, k, ms] of log) { const a = by.get(k) || []; a.push(ms); by.set(k, a); }
+  for (const [k, a] of by) { const s2 = [...a].sort((x, y) => x - y); c.print(`  ${k}: ${a.length} · median ${s2[s2.length >> 1]} ms · worst ${s2[s2.length - 1]} ms`); }
+  const slow = log.filter(([, , ms]) => ms > 100).slice(-12);
+  if (slow.length) c.print('  slow redraws: ' + slow.map(([t0, k, ms]) => `${k} ${ms} ms @${(t0 / 1000).toFixed(1)}s`).join(', '));
+  const lt = v.longTasks || [];
+  c.print(`Long tasks: ${lt.length}${lt.length ? ` · worst ${Math.max(...lt.map((x) => x[1]))} ms · total ${lt.reduce((n, x) => n + x[1], 0)} ms · last: ${lt.slice(-10).map(([t0, d]) => `${d} ms @${(t0 / 1000).toFixed(1)}s`).join(', ')}` : ''}`);
+  c.print(`Now @${(performance.now() / 1000).toFixed(1)}s. The counts start again from here.`);
+  v.frameLog = []; v.longTasks = [];
+}, { help: 'How the screen is drawn here (graphics card or canvas) and how long the redraws took since the last report', noRepeat: true, keepSelection: true });
 def('REGENALL', ['REA'], async (c) => { const n = c.host.regen?.(true) ?? 0; c.print(t('cmd.regenall.done', { n })); }, { helpKey: 'cmd.regen.help_all', noRepeat: true, keepSelection: true });
 
 // ---- named views (NAMEDVIEW): kept in the drawing; the file's VIEW table once cad-files writes it ----
