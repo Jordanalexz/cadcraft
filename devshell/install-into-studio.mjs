@@ -39,7 +39,7 @@ const FILES = [...NEW,
   'dwg-import.js', 'dwg-save.js', 'dxf.js', 'dxf2000.js', 'dxfver.js',
   'dwg/container-write.js', 'dwg/lz-r2004-write.js', 'dwg/objects-read.js', 'dwg/objects-write.js', 'dwg/r2007-write.js', 'dwg/r2007.js', 'dwg/read.js', 'dwg/write.js',
   'help/help.js', 'help/help.en.c8.js', 'help/help.en.search.js', 'help/help.sr-Cyrl.c8.js', 'help/help.sr-Cyrl.search.js',   // one row of "Not built yet"
-  'lang/en.json', 'lang/pt-BR.json', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
+  'lang/en.json', 'lang/pt-BR.json', 'lang/pt-PT.json', 'cadcraft.css', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
   'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
   'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js',
   'propsui-grid.js', 'propsui-none.js', 'props.js', 'cadui-corner.js',
