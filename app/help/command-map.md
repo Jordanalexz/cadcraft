@@ -16,7 +16,7 @@ The few that are not the same, or not built:
 - **TABLE** is not built; {{cmd:XREF}}, {{cmd:SPLINE}} and {{cmd:WBLOCK}} are.
 - A routine's own commands (AutoLISP `C:NAME`) show up after you load it with {{cmd:APPLOAD}}; they are not listed here.
 
-## All commands (457)
+## All commands (461)
 
 | Command | Short names | What it does |
 |---|---|---|
@@ -194,6 +194,7 @@ The few that are not the same, or not built:
 | `GEOMCONSTRAINT` | `GCON` | Geometric constraints: horizontal, vertical, parallel, tangent, coincident… |
 | `GISIMPORT` | `GIS`, `SHPIN` | GISIMPORT: bring a shapefile or GeoJSON file into the drawing. |
 | `GLBOUT` |  | Export the 3D model as GLB (glTF) |
+| `GLCARD` |  | Turn the graphics card drawing off or on (the canvas draws instead) |
 | `GRADIENT` | `GD` | Fills an area with a gradient of one or two colors |
 | `GRID` |  | Set the grid: the distance between the lines, every Nth line as a major line, ON or OFF, or Auto to follow the zoom again |
 | `GRIDMOVE` | `GM` | Move a grid line and carry what hangs on it: walls stretch, columns, bubbles and tags move, dimensions follow. |
@@ -235,7 +236,7 @@ The few that are not the same, or not built:
 | `LAYMRG` |  | Merge layers: their objects move to a target layer, and the merged layers go |
 | `LAYOFF` |  | Turn off the layer of each object you pick |
 | `LAYON` |  | Turn every layer on |
-| `LAYOUT` | `LO`, `NEWLAYOUT` | A new sheet with a title block and a viewport |
+| `LAYOUT` | `LO` | A new sheet with a title block and a viewport |
 | `LAYTHW` |  | Thaw every layer |
 | `LAYUNISO` |  | Turn back on the layers LAYISO turned off |
 | `LAYWALK` |  | Step through the layers of the drawing, one at a time, in a small window; the drawing is not changed unless you ask |
@@ -265,6 +266,7 @@ The few that are not the same, or not built:
 | `MLEADERCOLLECT` | `MLC` | Collect several multileaders into one: their blocks in a row or a column, or their notes one under the other (MLC) |
 | `MLEADEREDIT` | `MLE` | Add leader lines to a multileader or remove them; switch its content between text and a block (MLE) |
 | `MLINE` |  | Draw parallel lines together, joined at the corners. |
+| `MODEL` |  | Open the model, as clicking its tab does. |
 | `MODELBG` | `MBG` | MODELBG sets the color of the drawing area in model space: follow the theme, white, gray, black or a color of your own. The crosshair, the selection colors and the snap marks change to stay visible on it. Sheets keep the theme. The choice is kept in this browser, not in the drawing. |
 | `MOVE` | `M` | Move objects by a base point and a second point |
 | `MSPACE` | `MS` | Work on the model through a viewport of the open sheet (or double-click inside the viewport). |
@@ -274,6 +276,7 @@ The few that are not the same, or not built:
 | `NCOPY` |  | Copy objects out of a block reference or a linked drawing into the drawing, without exploding it. |
 | `NEARBY` |  | Say what lies close to the cursor, nearest first, with the distance and the side. |
 | `NEW` |  | Start a new drawing |
+| `NEWLAYOUT` |  | A new sheet with a title block and a viewport |
 | `OBJECTSCALE` | `OBJSCALE` | Annotation scales of annotative text and dimensions: add a scale, delete one, add the current scale, or list them (each viewport shows them at the size for its own scale) |
 | `OBJOUT` |  | Export the 3D model as OBJ |
 | `OFFICESTANDARD` | `OFFSTD` | The office standard: text heights on paper, layers, title block fields and templates in one record. Shows the one in force and where it comes from; Import a .json record into this drawing, add the office layers the drawing lacks, list the title block fields. |
@@ -344,6 +347,7 @@ The few that are not the same, or not built:
 | `REGISTERSCANS` | `REGSCAN`, `SCANREG` | Register several scans: place them in one frame by picked point pairs or targets, refine with ICP, export one LAS or E57 |
 | `REINIT` |  | Reload your aliases file |
 | `RENAME` | `-RENAME`, `REN` | Rename a layer or a block (every object or reference follows) |
+| `RENDERSTATS` |  | How the screen is drawn here (graphics card or canvas) and how long the redraws took since the last report |
 | `REVCLOUD` | `RC` | Revision cloud: round a rectangle, a polygon, a freehand path or an object (RC) |
 | `REVOLVE` | `REV` | Turn closed 2D objects about an axis into solids (3D) |
 | `ROTATE` | `RO` | Rotate objects about a base point |

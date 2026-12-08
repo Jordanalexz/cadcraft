@@ -36,7 +36,7 @@ import { resolveColor } from './doc.js';
 import { fillRichLine, fillPlainLine, NO_KERNING } from './mtext-draw.js';
 import { familyOf, setFontMeasure, setInkMeasure } from './font.js';
 import { resolveLw } from './linetypes.js';
-import { walkSteps, frozenSet, frozenKey, vpLtScale } from './walk.js';
+import { walkSteps, frozenSet, frozenKey, vpLtScale, polyWide, polyBands } from './walk.js';
 import { restMode, restAlpha, insideKey } from './inside-rest.js';   // MW.90: what the rest looks like while you work inside
 import { leaderGeometry } from './leader.js';
 import { lwPixels, MAX_PX } from './lwdisplay.js';
@@ -91,11 +91,41 @@ export const FAR_PX = 4e6;
 /** Distance from q to an entity, as geom.js distToEntity, but an OLE object shown as its picture (ole.js) is hit anywhere on the picture:
  *  the picture is the object, and what is inside it (a table's cells) cannot be picked apart. */
 function distToObject(e, q, blocks) {
+  if (e.type === 'poly' && polyWide(e)) return Math.min(distToEntity(e, q, blocks), wideDist(e, q));
   if (e.type === 'insert') {
     const blk = blocks?.get(e.block), fr = blk?.entities?.[0];
     if (fr && fr.ole && fr.pic && fr.pts?.length >= 3) { const m = insertMatrix(e, blk); if (pointInPoly(q, fr.pts.map((p) => mApply(m, p)))) return 0; }
   }
   return distToEntity(e, q, blocks);
+}
+/** Half the widest width of a polyline with widths (global `w`, segments' `sw` / `ew`), else 0: how far its band reaches past its line. */
+export function wideHalf(e) {
+  if (e?.type !== 'poly' || !polyWide(e)) return 0;
+  let w = Number.isFinite(e.w) && e.w > 0 ? e.w : 0;
+  for (const p of e.pts || []) w = Math.max(w, p.sw > 0 ? p.sw : 0, p.ew > 0 ? p.ew : 0);
+  return w / 2;
+}
+const bandCache = new WeakMap();   // entity → its bands' rings (entities are replaced, never changed, when edited)
+/** Distance from q to the band a polyline with widths is drawn as (0 inside it), as walk.js polyBands draws it: a click anywhere on a thick
+ *  polyline picks it, not only near its centre line. */
+function wideDist(e, q) {
+  let loops = bandCache.get(e);
+  if (!loops) { try { loops = polyBands(e)?.loops || []; } catch { loops = []; } bandCache.set(e, loops); }
+  let best = Infinity;
+  for (const r of loops) {
+    const n = r.length / 2;
+    if (n < 3) continue;
+    let inside = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = r[2 * i], yi = r[2 * i + 1], xj = r[2 * j], yj = r[2 * j + 1];
+      if ((yi > q.y) !== (yj > q.y) && q.x < ((xj - xi) * (q.y - yi)) / (yj - yi) + xi) inside = !inside;
+      const dx = xi - xj, dy = yi - yj, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((q.x - xj) * dx + (q.y - yj) * dy) / L)) : 0;
+      best = Math.min(best, Math.hypot(q.x - (xj + t * dx), q.y - (yj + t * dy)));
+    }
+    if (inside) return 0;
+  }
+  return best;
 }
 const farFrom = (o, f) => !!f && Number.isFinite(f.x) && Number.isFinite(f.y) && Number.isFinite(f.k) && Math.hypot(f.x - o.x, f.y - o.y) * f.k > FAR_PX;
 /** The same for the blocks a picture draws by reference (blockforms.js): a form's points are kept from the form's own centre, so at a zoom
@@ -127,6 +157,9 @@ const MOVE_SHOT_MS = 50;   // 0.11 PERF.17 / PERF.28: a full redraw slower than 
 const MOVE_REST_MS = 160;
 /** The most segments a hover or selection outline is drawn with (strokeOutline): past it a huge block's small parts become marks. */
 const OUTLINE_MAX = 30000;
+/** Past OUTLINE_MAX at every step, a block whose own big parts are that many (a city's streets: 90,000 visible segments) is outlined
+ *  up to this many (traced once per stop into its own canvas: 15–30 ms), and past it as its box (strokeOutline). */
+const OUTLINE_HARD = 250000;
 const GL_MOVE_MS = 24;   // the card draws the lines (glpaint.js): a full redraw slower than this → a zoom shows the lines live and the texts and pictures as they last were, until it rests
 const BACKDROP_IDLE_MS = 220;
 const SHOT_REFRESH_MS = 150;   // a moved picture scaled past 1.6× either way is drawn in full again mid-gesture when a full redraw costs less than this   // the view this long at rest → the pictures under the moved one are made (buildBackdrop), one per pause   // …and this long after the last move the drawing is drawn in full again
@@ -139,7 +172,12 @@ export class View {
     this.base = base; this.over = over; this.doc = doc;
     this.bctx = base.getContext('2d'); this.octx = over.getContext('2d');
     this.cx = 0; this.cy = 0; this.zoom = 1;
-    this.tw = 0;                  // the view's turn (radians, DR.8: PLAN / UCSFOLLOW): the world turned by −tw on screen
+    // RENDERSTATS: the last redraws (kind, ms) and the page's long tasks, for a report from inside the app
+    this.frameLog = []; this.longTasks = []; this.longFrames = [];
+    // …and which scripts a long frame ran (Long Animation Frames: the function, its file and what started it)
+    try { if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (e.duration < 150) continue; const sc = [...(e.scripts || [])].sort((a, b) => b.duration - a.duration).slice(0, 3).map((x) => `${x.invoker || x.invokerType || '?'}${x.sourceFunctionName ? ' ' + x.sourceFunctionName : ''} (${String(x.sourceURL || '').split('/').pop()}:${x.sourceCharPosition ?? ''}) ${Math.round(x.duration)} ms`); this.longFrames.push([Math.round(e.startTime), Math.round(e.duration), Math.round(e.renderStart ? e.renderStart - e.startTime : 0), sc]); if (this.longFrames.length > 60) this.longFrames.shift(); } }).observe({ type: 'long-animation-frame', buffered: true }); } catch { /* no LoAF here */ }
+    try { if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) new PerformanceObserver((l) => { for (const e of l.getEntries()) { this.longTasks.push([Math.round(e.startTime), Math.round(e.duration)]); if (this.longTasks.length > 200) this.longTasks.shift(); } }).observe({ type: 'longtask' }); } catch { /* no long tasks here */ }
+    this.tw = 0;                // the view's turn (radians, DR.8: PLAN / UCSFOLLOW): the world turned by −tw on screen
     this.w = 1; this.h = 1; this.dpr = 1;
     // split screen (panes.js): the canvases are W × H; the active pane is the w × h rectangle at x0, y0, and every
     // coordinate the view hands out (toScreen, toWorld, T) is local to it. panes = null (one pane) or
@@ -814,6 +852,8 @@ export class View {
     return this._gl && this._gl.ok ? this._gl : null;
   }
   glOn() { return !!this.glPainter(); }
+  /** RENDERSTATS: whether the card draws, and if not why. */
+  glWhyNot() { return this.gl === false ? 'turned off (view.gl = false)' : this.glFailed ? 'failed: ' + (this.glWhy || '?') : this._gl === null ? 'refused: ' + (GlPaint.why || '?') : this._gl && !this._gl.ok ? 'context lost' : ''; }
   /** For reports and tests: the card, and what it drew since the last call. */
   glInfo() { return this._gl ? this._gl.info() : null; }
   glStats() { const st = this._gl?.stats; if (!st) return null; const o = { ...st }; for (const k in st) st[k] = 0; return o; }
@@ -886,7 +926,9 @@ export class View {
     const viewports = [], bounds = new Map(), pictures = [], pdfs = [];
     const ext = emptyBounds();
     for (const e of map.values()) {
-      const b = e.type === 'insert' ? yield* entityBoundsSteps(e, this.doc.blocks) : entityBounds(e, this.doc.blocks);   // 0.11 PERF.9: a big reference pauses too
+      let b = e.type === 'insert' ? yield* entityBoundsSteps(e, this.doc.blocks) : entityBounds(e, this.doc.blocks);   // 0.11 PERF.9: a big reference pauses too
+      const wh = wideHalf(e);   // a polyline with widths reaches past its line: picked, culled and fitted by its band
+      if (wh > 0 && validBounds(b)) b = { minX: b.minX - wh, minY: b.minY - wh, maxX: b.maxX + wh, maxY: b.maxY + wh };
       bounds.set(e.id, b);
       if (validBounds(b) && this.doc.visible(e)) { growPt(ext, b.minX, b.minY); growPt(ext, b.maxX, b.maxY); }
       if (tick()) yield;
@@ -938,12 +980,14 @@ export class View {
       this._movePending = false; this._otherBase = false;
       // …and a long zoom draws in full again on the way once the picture is scaled well past what it was made at, if that is cheap enough
       const far = onlyMoved && this.moveShot && (this.zoom / this.moveShot.zoom > 1.6 || this.moveShot.zoom / this.zoom > 1.6) && Math.max(this.lastBaseMs || 0, this.drawMs || 0) < SHOT_REFRESH_MS;
-      if (onlyMoved) this.movedAt = performance.now();   // strokeOutline: the view is moving
-      if (onlyMoved && this.glMoveFits(far)) this.renderGlMove();
-      else if (onlyMoved && !far && this.moveShotFits()) this.drawMoveShot();
+      const tf = performance.now();
+      if (onlyMoved) this.movedAt = tf;   // strokeOutline: the view is moving
+      if (onlyMoved && this.glMoveFits(far)) { this.renderGlMove(); this.logFrame('gl-move', tf); }
+      else if (onlyMoved && !far && this.moveShotFits()) { this.drawMoveShot(); this.logFrame('shot', tf); }
       else {
         clearTimeout(this._restTimer); this._restTimer = 0;
         const t0 = performance.now(), gl = this.glOn() ? this._gl : null, was = this.lastFull;
+        const up0 = gl?.stats ? [gl.stats.uploads, gl.stats.upMs] : null, heap0 = performance.memory?.usedJSHeapSize || 0;   // RENDERSTATS: what a slow one spent
         gl?.begin();
         try { this.renderBase(); } finally { gl?.end(); }
         this.lastBaseMs = performance.now() - t0;
@@ -955,13 +999,19 @@ export class View {
         const zoomed = !!full && !!was && was.key === full.key && was.zoom !== full.zoom && !gl.uploaded;
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
           this.drawMs = Math.max(this.lastBaseMs, performance.now() - t0);
+          this.logFrame(gl ? 'full-gl' : 'full-canvas', t0, this.drawMs, { script: Math.round(this.lastBaseMs), up: up0 && gl?.stats ? [gl.stats.uploads - up0[0], Math.round(gl.stats.upMs - up0[1])] : null, heap: heap0 ? Math.round(((performance.memory?.usedJSHeapSize || 0) - heap0) / 1048576) : null });
           if (zoomed) { this.slowRuns = this.drawMs > GL_MOVE_MS ? (this.slowRuns || 0) + 1 : 0; this.slowKey = this.slowRuns >= 2 ? full.key : null; }
         });
       }
       this.dirtyBase = false;
     }
+    const to = performance.now();
     this.renderOver();
+    const om = performance.now() - to; if (om > 30) this.logFrame('overlay', to, om);   // RENDERSTATS: hover and selection outlines, grips, snaps
   }
+
+  /** RENDERSTATS: one redraw — its kind and ms (script; a full redraw to the next frame). */
+  logFrame(kind, t0, ms = performance.now() - t0, part = null) { this.frameLog.push([Math.round(t0), kind, Math.round(ms), part]); if (this.frameLog.length > 300) this.frameLog.shift(); }
 
   /** What the last full picture depends on besides where the view is (a moved picture is shown only while all of it is the same). */
   moveKey() {
@@ -1189,9 +1239,9 @@ export class View {
   drawCache(ctx, cache, T, clip = null) {   // clip { x0, y0, x1, y1 } (CSS px in the pane): nothing outside it shows (a viewport's box)
     if (cache.geo) {   // a picture kept for the graphics card: glpaint.js draws it (the same runs, in the same order)
       let ok = false;
-      try { ok = !!this._gl?.ok && this._gl.drawCache(this, ctx, cache, T, clip); } catch (err) { console.warn('glpaint: failed, the canvas draws from now on —', err?.message || err); this.glFailed = true; }
+      try { ok = !!this._gl?.ok && this._gl.drawCache(this, ctx, cache, T, clip); } catch (err) { console.warn('glpaint: failed, the canvas draws from now on —', err?.message || err); this.glFailed = true; this.glWhy = String(err?.message || err); }
       if (!ok) {   // the card is gone: the pictures are built for the canvas and drawn in the next frame (asked for once this redraw is over: it forgets what was asked during it)
-        if (this._gl?.ok) this.glFailed = true;   // …or it would not draw onto this canvas: it is not asked again
+        if (this._gl?.ok) { this.glFailed = true; this.glWhy = 'it would not draw onto this canvas'; }   // …or it would not draw onto this canvas: it is not asked again
         this.caches = new WeakMap(); this.frzCaches = new WeakMap();
         queueMicrotask(() => this.invalidate(true));
       }
@@ -1436,6 +1486,14 @@ export class View {
     if (!blk || blk.bp || !blockChildBoxes(blk, blocks)) return false;
     const z = this.zoom, S = [z, 0, 0, -z, this.w / 2 - this.cx * z, this.h / 2 + this.cy * z];   // world → pane px (no view turn)
     const W = this.w + 8, H = this.h + 8, minPx = this.traceMinPx || 1.5;
+    if (minPx === Infinity) {   // past OUTLINE_HARD (strokeOutline): the reference's box, one rectangle
+      const b = entityBounds(e, blocks);
+      if (validBounds(b)) {
+        const p = [[b.minX, b.minY], [b.maxX, b.minY], [b.maxX, b.maxY], [b.minX, b.maxY], [b.minX, b.minY]].map(([x, y]) => [S[0] * x + S[2] * y + S[4], S[1] * x + S[3] * y + S[5]]);
+        ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+      }
+      return true;
+    }
     const walk = (blk, M, depth) => {   // M: block → pane px
       const boxes = blockChildBoxes(blk, blocks), ents = blk.entities;
       for (let i = 0; i < ents.length; i++) {
@@ -1487,8 +1545,11 @@ export class View {
       return;
     }
     // a huge block outlined in full is hundreds of thousands of segments: parts smaller than minPx become marks, so it stays under OUTLINE_MAX
-    let px = 1.5;
-    for (const t of [1.5, 4, 12, 40, Infinity]) { px = t; if (this.outlineFits(ents, t)) break; }
+    let px = Infinity;
+    // A block whose big parts alone pass that (a city's streets) takes the same steps again up to OUTLINE_HARD, and past it is drawn as its
+    // box (px Infinity: traceInsert). Never each of its parts as its own box: that drew every street as a band across the drawing.
+    const STEPS = [1.5, 4, 12, 40];
+    for (const max of [OUTLINE_MAX, OUTLINE_HARD]) { const t = STEPS.find((x) => this.outlineFits(ents, x, max)); if (t) { px = t; break; } }
     const cv = c?.canvas || document.createElement('canvas');
     if (cv.width !== ctx.canvas.width || cv.height !== ctx.canvas.height) { cv.width = ctx.canvas.width; cv.height = ctx.canvas.height; }
     const g = cv.getContext('2d');
@@ -1499,9 +1560,9 @@ export class View {
     // drawn once into its own canvas and shown from there: a big path stroked on every frame is sent to the card again every frame (WebView2: 170 ms a frame)
     show(new DOMMatrix(), cv);
   }
-  /** Would the outline of `ents` with parts under minPx as marks stay under OUTLINE_MAX segments? (Counts, stopping at the limit.) */
-  outlineFits(ents, minPx) {
-    let n = 0; const STOP = {}, over = () => { if (++n > OUTLINE_MAX) throw STOP; };
+  /** Would the outline of `ents` with parts under minPx as marks stay under `max` segments? (Counts, stopping at the limit.) */
+  outlineFits(ents, minPx, max = OUTLINE_MAX) {
+    let n = 0; const STOP = {}, over = () => { if (++n > max) throw STOP; };
     const g = { moveTo: over, lineTo: over, arc: () => { n += 8; over(); } };
     this.traceMinPx = minPx;
     try { for (const e of ents) this.traceEntity(g, e); return true; } catch (err) { if (err === STOP) return false; throw err; } finally { this.traceMinPx = 0; }

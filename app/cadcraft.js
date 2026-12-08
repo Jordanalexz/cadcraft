@@ -60,7 +60,7 @@ import { installTour, appTourAutoOn, setAppTourAuto } from './tour.js';   // 0.7
 import { hasAttributes } from './attedit.js';
 import { placePastedPicture, readAreaClip } from './pastepic.js';   // 0.6 DF.6: a picture pasted from the system clipboard
 import { sameImage } from './areaclip.js';   // 0.8 D8.15: … or an area copied in MarkupCraft (PASTEAREA, pictures-cmd.js)
-import { sniffPicture } from './pictures.js';
+import { sniffPicture, pictureGripHook } from './pictures.js';
 import { keyMap } from './mytools.js';
 import { has as hasKey } from './i18n.js';
 import { DynInput } from './dynin.js';
@@ -244,6 +244,7 @@ import { mountCadPanes } from './cadui-panes.js';
 import { mountCadMyTools } from './cadui-mytools.js';
 import { mountCadTabs3d } from './cadui-tabs3d.js';
 import { mountCadCorner } from './cadui-corner.js';
+import { mountSpaceToggle } from './space-toggle.js';
 import { setAcisChoice, onAcisChoice } from './acis-plan.js';   // MW.88: how finely curved faces of solids from other programs are drawn
 import { qualityControls, cleanChoice } from './acis/ui.js';
 
@@ -407,8 +408,10 @@ function init(root) {
     get host() { return host; },
     get cmdLine() { return cmdLine; },
   });
+  let spaceToggle = null;   // MODEL / PAPER in the status bar (space-toggle.js), made once host and engine are there
   const { applyCorner, downloadBlob, ask, newDrawing, keepTarget, busy, confirmLeave } = mountCadCorner({
     CS, ui, settings, doc, view, renderInfo, print, focusCommandLine, root,
+    afterCorner: () => spaceToggle?.update(),
     get cube2d() { return cube2d; },
     get host() { return host; },
     get fileHost() { return fileHost; },
@@ -539,6 +542,18 @@ function init(root) {
     const segs = kinds.has('int') ? nearby.filter((e) => e.type === 'line' || e.type === 'poly').slice(0, 60).flatMap((e) => prims(e)).filter((q) => q.k === 'L').map((q) => ({ a: { x: q.x1, y: q.y1 }, b: { x: q.x2, y: q.y2 } })) : [];
     return wallAxisSnaps(ws, p, r, kinds, base, (k) => t('plan2d.snap.axis.' + k), segs); };
   const engine = new Engine(doc, host);
+  // Ctrl+Z (and the key row's Undo) inside a command that is picking points: the prompt's own Undo option when it offers one
+  // (LINE, PLINE, SPLINE, MLINE, walls, fences, TRIM …: the last pick goes, the command goes on), as typing U would; else nothing
+  // while a command runs. Found by its word, not by the letter: U is Ucs, Up or Push at other prompts.
+  function promptUndo() {
+    const words = new Set(['undo', t('opt.undo'), t('mline.opt.undo'), t('plan2d.opt.undo')].map((w) => String(w).toLowerCase()));
+    return engine.waiting?.opts?.options?.find((o) => o && !o.hidden && [o.en, o.label].some((w) => words.has(String(w ?? '').toLowerCase()))) || null;
+  }
+  function undoKey() {
+    if (!engine.busy) { engine.run('UNDO'); return; }
+    const o = promptUndo();
+    if (o) engine.text(o.key);
+  }
   installInsideUi({ stage: ui.stage, view, host, settings, saved, persist, settingsDlg });   // MW.90
   installCleanupUi({ root, doc, view, host, engine, settings, saved, persist, settingsDlg });   // ORS.5 / ORS.28 / ORS.12
   mountUndoHook({ doc, engine, host });   // 0.8 EG.77: tells the window (Studio's project-level undo) each finished step
@@ -634,7 +649,7 @@ function init(root) {
     d.move = (n) => { const k = d.items.length + 1; d.at = ((d.at + 1 + n + k) % k) - 1; mark(); };   // -1 = none marked
     d.show = (items) => {
       d.items = items; d.at = -1; d.open = items.length > 0; ul.hidden = !d.open; ul.textContent = '';
-      if (d.open) { const r = ui.input.getBoundingClientRect(); ul.style.left = Math.max(4, r.left) + 'px'; ul.style.bottom = Math.max(4, innerHeight - r.top + 4) + 'px'; }
+      if (d.open) { const r = ui.input.getBoundingClientRect(); ul.style.left = Math.max(4, r.left) + 'px'; ul.style.top = 'auto'; ul.style.bottom = Math.max(4, innerHeight - r.top + 4) + 'px'; }   // above the command line; with F12 renderDyn moves it by the crosshair
       items.forEach((c, i) => {
         const li = el('li', { role: 'option', id: 'cc-cmd-opt-' + i, 'aria-selected': 'false' }, el('b', {}, c.name), c.aliases.length ? el('span', { className: 'cc-cmd-alias' }, ' (' + c.aliases[0] + ')') : '', c.help ? el('span', { className: 'cc-cmd-help' }, ' — ' + c.help) : '');
         li.addEventListener('mousedown', (ev) => { ev.preventDefault(); ui.input.value = c.name; d.hide(); submit(); });
@@ -649,7 +664,8 @@ function init(root) {
   // ---- toolbar ----
   for (const b of root.querySelectorAll('[data-cmd]')) {
     b.addEventListener('click', async () => {
-      const [cmd] = b.dataset.cmd.split(' ');
+      let [cmd] = b.dataset.cmd.split(' ');
+      if (cmd === 'LAYOUT') cmd = 'NEWLAYOUT';   // the New sheet buttons make a sheet at once; LAYOUT typed asks -LAYOUT's options
       closeMenus();
       ui.input.focus({ preventScroll: true });
       await engine.run(cmd);
@@ -786,7 +802,7 @@ function init(root) {
     const put = (ch) => () => { ui.input.value += ch; suggest(); if (dyn.on) refreshCursor(); };
     const row = el('div', { className: 'cc-keyrow', role: 'toolbar', 'aria-label': t('keyrow.label'), hidden: true },
       key(t('keyrow.esc'), t('keyrow.esc.title'), () => escapeKey()),
-      key(el('i', { className: 'bi bi-arrow-counterclockwise', 'aria-hidden': 'true' }), t('keyrow.undo'), () => { if (engine.busy) engine.text('U'); else engine.run('UNDO'); }),
+      key(el('i', { className: 'bi bi-arrow-counterclockwise', 'aria-hidden': 'true' }), t('keyrow.undo'), undoKey),
       key(el('i', { className: 'bi bi-arrow-clockwise', 'aria-hidden': 'true' }), t('keyrow.redo'), () => { if (!engine.busy) engine.run('REDO'); }),
       ...['@', ',', '<', "'", '"', '-'].map((ch) => key(ch, t('keyrow.char', { ch }), put(ch), ' is-char')),
       key(t('keyrow.snap'), t('keyrow.snap.title'), () => toggle('osnap')),
@@ -1064,7 +1080,7 @@ function init(root) {
     const textKeys = t === ui.input && (ui.input.value !== '' || engine.expects === 'string');
     if (mod && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (k === 'z' && !e.shiftKey) { e.preventDefault(); if (!engine.busy) engine.run('UNDO'); return; }
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoKey(); return; }
       if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); if (!engine.busy) engine.run('REDO'); return; }
       if (k === 's') { e.preventDefault(); if (e.shiftKey) { if (!engine.busy) engine.run('SAVEAS'); } else saveFile(); return; }
       if (k === 'o') { e.preventDefault(); openPicked(); return; }
@@ -1392,6 +1408,7 @@ function init(root) {
   installBlockParams({ root, doc, host, el, t, print, focusCommandLine });   // 0.11 SU.1804: BPARAMS's dialog
   geomGripHooks.add(paramGripHook(doc));   // 0.12 PB.1: dragging a parametric block's grip changes its parameter
   geomGripHooks.add(dynGripHook(doc));   // DB.7: dragging a file's dynamic block's distance or point grip
+  geomGripHooks.add(pictureGripHook(doc));   // a picture's corner grips scale it about the opposite corner (pictures.js)
   host.penStroke = penStrokes(window);   // 0.11 SU.1807: the last pen stroke from the shell's app-pen.js (only where PEN_SHARED prints #cc-pen)
   host.clientToWorld = (x, y) => { const r = ui.over.getBoundingClientRect(); return view.toWorld(x - r.left, y - r.top); };
   host.pickOfficeFile = async () => { try { const [f] = await fileHost.openFile({ types: [{ description: t('office.file.type'), extensions: ['.json'] }] }); return f || null; } catch { return null; } };   // 0.11 BK.181: OFFICESTANDARD Import
@@ -1447,6 +1464,7 @@ function init(root) {
   host.enterViewport = (vp) => enterViewport(vp);
   host.leaveViewport = () => leaveViewport({ command: true });   // PSPACE
   host.viewportEntered = () => view.enteredViewport()?.vp || null;
+  spaceToggle = mountSpaceToggle({ root, doc, view, host, engine });
   view.isoGrid = (ctx, step, major) => drawIsoGrid(ctx, view, step, major);   // ORS.10: the grid drawn isometric while ISODRAFT is on
 
 

@@ -43,18 +43,19 @@ export function mountCadCmdline(ctx) {
   const dynPoint = (p) => { ctx.dyn.ucs = activeUcs(doc); return ctx.dyn.on ? ctx.dyn.apply(p, ctx.engine.base, parseL, ui.input.value) : p; };
 
   function renderDyn() {
-    const w = ctx.engine.waiting, cur = ctx.host.cursor;
-    const show = settings.dyn && w && cur && view.state.cursor && ['point', 'distance', 'angle'].includes(w.kind);
+    const w = ctx.engine.waiting, cur = ctx.host.cursor, typedNow = ui.input.value.trim();
+    // F12 with no command running: what is typed, and the list of commands it starts (FX.94's drop-down), by the crosshair as AutoCAD shows them
+    const typing = !!(settings.dyn && !w && cur && view.state.cursor && typedNow);
+    const show = typing || (settings.dyn && w && cur && view.state.cursor && ['point', 'distance', 'angle'].includes(w.kind));
     if (ctx.dynBox.hidden !== !show) ctx.dynBox.hidden = !show;   // written only when it changes: every write wakes the page's mutation observers (0.9.1, pointer-perf.js)
     if (!show) return;
-    const typedNow = ui.input.value.trim();
     const field = (i, v, isAngle) => {
       const locked = ctx.dyn.locked[i] !== null, active = ctx.dyn.on && ctx.dyn.active === i;
       const text = active && typedNow ? typedNow : locked ? ctx.dyn.locked[i] : v === null ? '' : typeof v === 'number' ? (isAngle ? fmtAngle(doc.meta, v) : fmtL(v)) : v;
       return { className: 'cc-dyn-f' + (active ? ' is-active' : '') + (locked ? ' is-locked' : ''), text };
     };
-    const parts = [{ className: 'cc-dyn-p', text: w.prompt }];
-    if (ctx.dyn.on) {
+    const parts = typing ? [{ className: 'cc-dyn-f is-active', text: typedNow }] : [{ className: 'cc-dyn-p', text: w.prompt }];
+    if (typing) { /* the typed letters alone */ } else if (ctx.dyn.on) {
       ctx.dyn.ucs = activeUcs(doc);
       const [a, b] = ctx.dyn.live(cur, ctx.engine.base);
       parts.push(field(0, a, false), field(1, b, ctx.dyn.mode === 'polar'));
@@ -64,9 +65,20 @@ export function mountCadCmdline(ctx) {
     const s0 = view.toScreen(view.state.cursor.x, view.state.cursor.y), cv = ui.base.parentElement, s = { x: s0.x + view.x0 + cv.offsetLeft, y: s0.y + view.y0 + cv.offsetTop };   // split screen: from the pane to the stage (the drawing may sit inset: document tabs, a workspace layout's blocks)
     if (dynChanged || !CS.dynSize) CS.dynSize = { bw: ctx.dynBox.offsetWidth || 160, bh: ctx.dynBox.offsetHeight || 24, sw: ui.stage.clientWidth, sh: ui.stage.clientHeight };   // measured when the words change, not on every move
     const { bw, bh, sw, sh } = CS.dynSize;
-    const left = Math.max(4, Math.min(sw - bw - 4, s.x + 18)) + 'px', top = Math.max(4, Math.min(sh - bh - 4, s.y + 18)) + 'px';
+    // An object snap's label is drawn on the drawing 10–28 px under its marker (view.js drawSnap): the box goes under the label, or
+    // above the marker when there is no room under it, so the two never cover each other
+    const sn = view.state.snap, m = sn ? view.toScreen(sn.x, sn.y) : null, my = m ? m.y + view.y0 + cv.offsetTop : 0;
+    let y = m ? Math.max(s.y + 18, my + 32) : s.y + 18;
+    if (m && y + bh > sh - 4) y = my - 12 - bh;
+    const left = Math.max(4, Math.min(sw - bw - 4, s.x + 18)) + 'px', top = Math.max(4, Math.min(sh - bh - 4, y)) + 'px';
     if (ctx.dynBox.style.left !== left) ctx.dynBox.style.left = left;
     if (ctx.dynBox.style.top !== top) ctx.dynBox.style.top = top;
+    const drop = ctx.drop;
+    if (typing && drop?.open) {   // the list hangs under the typed letters (above them when there is no room below)
+      const r = ctx.dynBox.getBoundingClientRect(), lh = drop.ul.offsetHeight || 200, below = r.bottom + 2 + lh <= innerHeight - 4;
+      drop.ul.style.left = Math.max(4, Math.min(innerWidth - (drop.ul.offsetWidth || 256) - 4, r.left)) + 'px';
+      if (below) { drop.ul.style.top = r.bottom + 2 + 'px'; drop.ul.style.bottom = 'auto'; } else { drop.ul.style.top = 'auto'; drop.ul.style.bottom = innerHeight - r.top + 2 + 'px'; }
+    }
   }
 
   const keypadDot = (e, box) => {
@@ -118,6 +130,7 @@ export function mountCadCmdline(ctx) {
     const v = ui.input.value;
     ui.input.value = '';
     suggest();
+    renderDyn();   // the typed letters by the crosshair go with them
     if (v.trim()) { ctx.typed.push(v); if (ctx.typed.length > 100) ctx.typed.shift(); }
     CS.typedAt = -1;
     if (ctx.engine.waiting) print(ctx.engine.promptText() + ' ' + v);

@@ -6,12 +6,13 @@
  */
 import { PAPERS, paperByKey, scaleList } from './sheets.js';
 import { el, fmt } from './ui-util.js';
-import { PEN_WIDTHS, layoutSheet, extentsOf, modelSheet, pdfPending, readPdfUnderlays, displayList, drawPreview, toPdf, toPdfPages, toPngBlob, toSvg, matchPaper } from './plot.js';
+import { PEN_WIDTHS, layoutSheet, extentsOf, modelSheet, pdfPending, readPdfUnderlays, displayList, displayListSteps, drawPreview, drawPreviewSteps, toPdf, toPdfPages, toPngBlob, toSvg, matchPaper } from './plot.js';
+import { runSliced } from './slices.js';   // the preview in slices
 import { tilePlan, tileSheets, tileMarks, MAX_PAGES, TILE_MARGIN } from './plot-tiles.js';   // MW.61: full size over several pages
 import { toHtmlPage, drawingScale } from './htmlpage.js';   // MW.49: the drawing as one web page
 import { fieldsAuto } from './fields-ui.js';
 import { t } from './i18n.js';
-import { findTable, styleNameFor, BUILTIN as PLOT_BUILTIN, builtinTable } from './plotstyle.js';
+import { findTable, styleNameFor, BUILTIN as PLOT_BUILTIN, builtinTable, tableNames, tablesWith } from './plotstyle.js';
 import { DRAWING_FONT } from './view.js';
 import { pdfNotes } from './plotreport.js';   // ORS3.3 / ORS2.12
 import { mountPlotSetups } from './pagesetup-ui.js';   // ORS3.1: page setups in this dialog
@@ -98,7 +99,7 @@ export function mountPlot(ctx) {
   const defaultPlotStyle = () => (findTable(doc, plotPrefs.style) ? findTable(doc, plotPrefs.style).name : plotPrefs.ink === 'color' ? 'colour' : 'monochrome');
   function fillPlotStyles() {
     const own = styleNameFor(doc, doc.layout), cur = own || defaultPlotStyle(), found = findTable(doc, cur);
-    const names = [...PLOT_BUILTIN, ...(doc.meta.plotStyles?.tables || []).map((x) => x.name)];
+    const names = [...PLOT_BUILTIN, ...tableNames(doc).filter((x) => !x.builtin).map((x) => x.name)];   // the drawing's, then this computer's library
     plotUi.style.replaceChildren(...names.map((n) => el('option', { value: n }, PLOT_BUILTIN.includes(n) ? t('plotstyle.builtin.' + n) : n)),
       ...(found ? [] : [el('option', { value: cur }, t('plotstyle.plot.missing_option', { name: cur }))]));
     plotUi.style.value = found ? found.name : cur;
@@ -106,9 +107,10 @@ export function mountPlot(ctx) {
   function setPlotStyle(name) {
     const lay = doc.layout;
     if (styleNameFor(doc, lay) === name) return;
+    const tables = tablesWith(doc, name) || doc.meta.plotStyles?.tables || [];   // a table from this computer's library goes into the drawing
     doc.change(t('plotstyle.undo.assign'), () => {
-      if (lay) doc.setLayouts(doc.layouts.map((l) => (l === lay ? { ...l, plotStyle: name } : l)));
-      else doc.setMeta({ plotStyles: { tables: doc.meta.plotStyles?.tables || [], model: name } });
+      if (lay) { doc.setLayouts(doc.layouts.map((l) => (l === lay ? { ...l, plotStyle: name } : l))); if (tables !== (doc.meta.plotStyles?.tables || [])) doc.setMeta({ plotStyles: { ...(doc.meta.plotStyles || {}), tables } }); }
+      else doc.setMeta({ plotStyles: { ...(doc.meta.plotStyles || {}), tables, model: name } });
     });
   }
   plotUi.pick.addEventListener('click', () => pickPlotWindow());
@@ -199,6 +201,7 @@ export function mountPlot(ctx) {
   }
 
   function updatePlot() {
+    previewJob?.abort();   // a preview still being made for the old settings
     plotUi.pick.hidden = plotUi.area.value !== 'window';
     plotUi.tileBox.hidden = !tileAllowed();   // MW.61: Fit to paper or a layout: no tick
     const tiling = tileOn();
@@ -216,14 +219,24 @@ export function mountPlot(ctx) {
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (!sheet) { plotState.list = null; return; }
     if (pdfPending(doc)) { plotUi.save.disabled = plotUi.open.disabled = plotUi.png.disabled = plotUi.svg.disabled = plotUi.dwf.disabled = plotUi.html.disabled = plotUi.print.disabled = true; readPdfUnderlays(doc).then(() => updatePlot()); return; }   // 0.7 D7.24: the underlays' pages first
-    const list = displayList(doc, sheet, { style: style || builtinTable('colour'), shareBlocks: true });   // ORS2.12: repeated blocks written once in the PDF
-    plotState.list = list; plotState.sheet = sheet;
-    const pad = 12 * dpr, k = Math.min((cv.width - 2 * pad) / list.w, (cv.height - 2 * pad) / list.h);
-    const ox = (cv.width - list.w * k) / 2, oy = (cv.height - list.h * k) / 2;
-    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(ox + 3 * dpr, oy + 3 * dpr, list.w * k, list.h * k);
-    drawPreview(ctx, list, { pxPerMm: k, pen: +plotUi.pen.value, font: DRAWING_FONT, ox, oy, onReady: () => { if (plotState?.list === list) updatePlot(); } });   // a picture has decoded: draw it
-    ctx.strokeStyle = '#555'; ctx.lineWidth = 1; ctx.strokeRect(ox + 0.5, oy + 0.5, list.w * k - 1, list.h * k - 1);
+    // the list and its preview in slices (a full sheet: 1.5 s that held the page as the dialog opened); a newer update stops this one.
+    // The plot buttons wait for the list (they plot what the preview made).
+    const job = previewJob = new AbortController(), st = plotState;
+    const btns = [plotUi.save, plotUi.open, plotUi.png, plotUi.svg, plotUi.dwf, plotUi.html, plotUi.print];
+    for (const b of btns) b.disabled = true;
+    plotState.list = null;
+    runSliced(displayListSteps(doc, sheet, { style: style || builtinTable('colour'), shareBlocks: true }), { budget: 30, signal: job.signal }).then((list) => {   // ORS2.12: repeated blocks written once in the PDF
+      if (job.signal.aborted || plotState !== st) return null;
+      plotState.list = list; plotState.sheet = sheet;
+      for (const b of btns) b.disabled = false;
+      const pad = 12 * dpr, k = Math.min((cv.width - 2 * pad) / list.w, (cv.height - 2 * pad) / list.h);
+      const ox = (cv.width - list.w * k) / 2, oy = (cv.height - list.h * k) / 2;
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(ox + 3 * dpr, oy + 3 * dpr, list.w * k, list.h * k);
+      return runSliced(drawPreviewSteps(ctx, list, { pxPerMm: k, pen: +plotUi.pen.value, font: DRAWING_FONT, ox, oy, onReady: () => { if (plotState?.list === list) updatePlot(); } }), { budget: 30, signal: job.signal })   // a picture has decoded: draw it
+        .then(() => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.strokeStyle = '#555'; ctx.lineWidth = 1; ctx.strokeRect(ox + 0.5, oy + 0.5, list.w * k - 1, list.h * k - 1); });
+    }).catch((err) => { if (err?.name !== 'AbortError') throw err; });
   }
+  let previewJob = null;
 
   /** Tile over pages: the plan from the area, the grid in the info line and the preview. */
   function updateTiled() {
@@ -396,9 +409,10 @@ export function mountPlot(ctx) {
         const name = plotBase() + '.dwf';
         giveFile(new Blob([bytes], { type: 'model/vnd.dwf' }), name);
         print(t('plot.dwf.done', { name, size: mbText(bytes.length), w: fmt(list.w), h: fmt(list.h) }));
-        const emb = report.fonts.filter((f) => f.embedded).map((f) => f.family), named = report.fonts.filter((f) => !f.embedded).map((f) => f.family);
+        const emb = report.fonts.filter((f) => f.embedded).map((f) => f.family), named = report.fonts.filter((f) => !f.embedded && !f.as).map((f) => f.family), swapped = report.fonts.filter((f) => f.as);
         if (emb.length) print('  ' + t('plot.dwf.fonts_embedded', { list: emb.join(', ') }));
         if (named.length) print('  ' + t('plot.dwf.fonts_named', { list: named.join(', ') }));
+        if (swapped.length) print('  ' + t('plot.dwf.fonts_swapped', { list: swapped.map((f) => f.family).join(', '), font: swapped[0].as }));   // not found here: their text in the font the file carries, so the viewer never asks
         if (report.textsAsGeometry) print('  ' + t('plot.dwf.geometry_done', { n: report.textsAsGeometry }));
         if (report.missing) print('  ' + t('plot.dwf.missing', { n: report.missing }));
         if (report.pictures) print('  ' + t('plot.dwf.pictures', { n: report.pictures, dpi: report.pictureDpi, q: Math.round(report.pictureQuality * 100) }));
@@ -420,9 +434,13 @@ export function mountPlot(ctx) {
   const printers = (window.cadcraftDesktop && Number(window.cadcraftDesktop.version) >= 1 && window.cadcraftDesktop.printers) || null;   // Studio on a computer
   let printerList = null;   // { accepts, printers } once asked
   if (printers) { plotUi.printBox.hidden = false; plotUi.open.hidden = true; }
+  let printerAsk = null;   // the shell's answer, asked once a session: a network printer that is off or away can hold Windows'
+  // "Waiting for printer connection" for most of a minute, and asking again each time Plot opened made that wait every time
   async function fillPrinters() {
     if (!printers) return;
-    try { printerList = await printers.list(); } catch (err) { printerList = { accepts: 'pdf', printers: [], error: String(err?.message || err) }; }
+    if (!printerAsk) printerAsk = Promise.resolve().then(() => printers.list()).catch((err) => ({ accepts: 'pdf', printers: [], error: String(err?.message || err) }));
+    printerList = await printerAsk;
+    if (printerList.error) printerAsk = null;   // a failure is asked again next time
     const ps = printerList.printers;
     plotUi.printer.replaceChildren(...(ps.length ? ps.map((p) => el('option', { value: p.name }, p.name)) : [el('option', { value: '' }, t('plot.printers.none'))]));
     const want = ps.find((p) => p.name === plotPrefs.printer) || ps.find((p) => p.default) || ps[0];

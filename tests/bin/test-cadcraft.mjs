@@ -155,6 +155,28 @@ section('Geometry');
   const snaps = G.snapPoints(L(0, 0, 10, 0), { x: 4.9, y: 0.1 }, 0.5, new Set(['end', 'mid']));
   ok(snaps.length === 1 && snaps[0].kind === 'mid', 'midpoint snap');
   ok(G.inWindow(L(1, 1, 2, 2), { minX: 0, minY: 0, maxX: 3, maxY: 3 }, false) && !G.inWindow(L(1, 1, 5, 2), { minX: 0, minY: 0, maxX: 3, maxY: 3 }, false) && G.inWindow(L(1, 1, 5, 2), { minX: 0, minY: 0, maxX: 3, maxY: 3 }, true), 'window vs crossing');
+  {   // a hatch of two loops far apart: a crossing window in the empty space between them does not take it; inside a loop it does
+    const H = { type: 'hatch', layer: '0', pattern: 'ANSI31', loops: [[0, 0, 10, 0, 10, 10, 0, 10], [100, 0, 110, 0, 110, 10, 100, 10]] };
+    ok(!G.inWindow(H, { minX: 40, minY: 2, maxX: 60, maxY: 8 }, true) && G.inWindow(H, { minX: 2, minY: 2, maxX: 8, maxY: 8 }, true) && G.inWindow(H, { minX: 5, minY: 2, maxX: 15, maxY: 8 }, true) && G.inWindow(H, { minX: -5, minY: -5, maxX: 115, maxY: 15 }, false),
+      'crossing a hatch of apart loops: not between them, yes inside a loop or across its edge; a window round it all takes it');
+  }
+
+  // a block with a polyline whose arc is nearly straight: the arc's centre is kilometres away. A reference's extents (the view's
+  // ZOOM Extents, which takes them from entityBoundsSteps and the block's kept box) are the polyline's, not out to that centre.
+  {
+    const flat = { type: 'poly', layer: '0', closed: false, pts: [{ x: 0, y: 0, b: 1e-6 }, { x: 10, y: 0 }] };
+    const inner = { name: 'IN', entities: [flat] }, outer = { name: 'OUT', entities: [{ type: 'insert', layer: '0', block: 'IN', x: 0, y: 0 }] };
+    const blocks = new Map([['IN', inner], ['OUT', outer]]);
+    const drain = (it) => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+    for (const [ins, what] of [[{ type: 'insert', layer: '0', block: 'IN', x: 100, y: 50 }, 'a reference'],
+      [{ type: 'insert', layer: '0', block: 'IN', x: 100, y: 50, rot: 0.3 }, 'a turned reference'],
+      [{ type: 'insert', layer: '0', block: 'OUT', x: 100, y: 50 }, 'a nested reference']]) {
+      const plain = G.entityBounds(ins, blocks), steps = drain(G.entityBoundsSteps(ins, blocks));
+      ok(Math.abs(steps.minY - plain.minY) < 1 && Math.abs(steps.maxY - plain.maxY) < 1 && steps.maxX - steps.minX < 20,
+        `extents of ${what}: a nearly straight arc's far centre stays out`, JSON.stringify(steps));
+    }
+    ok(G.blockExtents(inner, blocks).maxY - G.blockExtents(inner, blocks).minY < 1, 'blockExtents: the same, the centre stays out');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +258,13 @@ function harness() {
   const tx = doc.all().slice(-2);
   ok(tx.length === 2 && tx[0].s === 'Hello, world' && tx[1].s === 'Second line' && tx[1].y < 0, 'TEXT keeps spaces and commas; Enter starts the next line');
   ok(!eng.running, 'empty line ends TEXT');
+  const just = [];
+  for (const k of ['ML', 'MR', 'BC', 'TR', 'C', 'M']) {
+    await type('DT', 'J', k, '5,5', '2.5', '0', k, '');
+    const e = doc.all().pop();
+    just.push(e.s === k ? e.ha + '/' + e.va : 'none');
+  }
+  ok(just.join(' ') === 'left/middle right/middle center/bottom right/top center/baseline center/middle', 'TEXT Justify takes the nine corners and middles (ML, MR, BC, TR …) besides L, C, R and M', just.join(' '));
 }
 {
   const { doc, type, click, host, eng } = harness();
@@ -710,7 +739,7 @@ section('Split screen: panes and VPORTS (panes.js; 0.4 part 2 Q.1)');
   ok(asked.join() === '2h,3r,4,single', 'VPORTS 2 Horizontal, 3 (Right by default), 4, SIngle', asked.join());
   await h.type('VPORTS', '2V');
   ok(asked[asked.length - 1] === '2v' && h.log.includes(EN('cmd.vports.done', { n: 2 })), 'the menu\'s one-step form (2V) and what it says');
-  await h.type('REC', '0,0', '100,50', 'LAYOUT');
+  await h.type('REC', '0,0', '100,50', 'LAYOUT', '');
   const before = h.doc.layout.entities.size;
   await h.type('VPORTS', '300,200', '380,260');
   ok(h.doc.layout.entities.size === before + 1 && [...h.doc.layout.entities.values()].filter((e) => e.type === 'viewport').length === 2 && asked.length === 5, 'on a sheet VPORTS makes a viewport (MVIEW), as in AutoCAD');
@@ -1184,6 +1213,30 @@ section('Plot style tables (0.6 DC.14; plotstyle.js)');
     const t2 = writeDxf2000(d).text.replace(/CADCRAFT_PLOTSTYLES/g, 'XX_IGNORED_BLOCK');
     const b2 = new Doc(); b2.load(readDxf(t2));
     ok(b2.layouts[0].plotStyle === 'office' && Ps.findTable(b2, b2.layouts[1].plotStyle)?.builtin && Ps.styleNameFor(b2) === 'grayscale' && !Ps.findTable(b2, 'office'), 'a drawing that only names "x.ctb": the name is kept, a standard name finds the built-in, an unknown one has no table yet');
+  }
+  // the library on this computer (plotstyle-lib.js): an imported table is there for every drawing, as AutoCAD's Plot Styles folder
+  {
+    const store = new Map();
+    const hadLs = 'localStorage' in globalThis, oldLs = globalThis.localStorage;
+    globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+    try {
+      const Lib = await load('plotstyle-lib.js');
+      const tb = { name: 'Extratech', description: 'CTB', pens: { 1: { color: '#000000', lw: 0.35 } } };
+      ok(Lib.keepInLibrary(tb) && store.size === 1 && Lib.readLibrary().length === 1, 'an imported table is kept in the library (localStorage)');
+      const other = { meta: { plotStyles: { tables: [] } } };   // a drawing that never saw it
+      ok(Ps.tableNames(other).some((x) => x.name === 'Extratech' && x.library) && Ps.findTable(other, 'Extratech.ctb')?.pens[1].lw === 0.35, 'another drawing lists it and finds it (".ctb" ignored)');
+      const w = Ps.tablesWith(other, 'Extratech');
+      ok(w && w.length === 1 && w[0].name === 'Extratech' && w[0] !== Lib.readLibrary()[0], 'choosing it copies it into that drawing (a copy, not the library\'s own)');
+      const own = { meta: { plotStyles: { tables: [{ name: 'extratech', description: '', pens: { 1: { lw: 0.7 } } }] } } };
+      ok(Ps.findTable(own, 'Extratech').pens[1].lw === 0.7 && !Ps.tableNames(own).some((x) => x.library) && Ps.tablesWith(own, 'Extratech') === null, 'a drawing\'s own table of the same name wins, and nothing is copied');
+      Lib.keepInLibrary({ ...tb, description: 'v2' });
+      ok(Lib.readLibrary().length === 1 && Lib.readLibrary()[0].description === 'v2', 'importing the same name again replaces it');
+      ok(!Lib.keepInLibrary({ name: 'monochrome', pens: {} }) && Lib.readLibrary().length === 1, 'a built-in name is refused');
+      Lib.dropFromLibrary('EXTRATECH.ctb');
+      ok(Lib.readLibrary().length === 0 && JSON.parse(store.get('cadcraft.plotStyleLibrary.v1')).length === 0 && !Ps.findTable(other, 'Extratech'), 'deleting it takes it out of the library');
+      store.set('cadcraft.plotStyleLibrary.v1', '{bad');
+      ok(Array.isArray(Ps.tableNames(other)) && Ps.findTable(other, 'x') === null, 'a broken library in storage does no harm');
+    } finally { if (hadLs) globalThis.localStorage = oldLs; else delete globalThis.localStorage; Ps.setTableLibrary(null); }
   }
 }
 
@@ -2688,12 +2741,32 @@ section('Clipboard: copy, cut, paste, paste in place, duplicate');
 }
 
 // ---------------------------------------------------------------------------
+section('LAYOUT with options (a script answers it as -LAYOUT)');
+{
+  const { doc, type } = harness();
+  await type('REC', '0,0', '100,50');
+  doc.meta.units = 'millimeters';
+  await type('LAYOUT', '');
+  await type('LAYOUT', 'N');
+  ok(doc.layouts.length === 2 && doc.layout === doc.layouts[1], 'LAYOUT + Enter and LAYOUT New each make a sheet and open it', doc.layouts.length);
+  const first = doc.layouts[0].name, n = doc.model.size;
+  await type('LAYOUT', 'S', first.toLowerCase());
+  ok(doc.layouts.length === 2 && doc.layout === doc.layouts[0], 'LAYOUT Set <name> opens that sheet (name without case) instead of making one', doc.layout?.name);
+  ok(doc.model.size === n && !doc.layouts.some((l) => /^Layout3$/.test(l.name)), 'and its "S" is not read as a command of its own (STRETCH)');
+  await type('NEWLAYOUT');
+  ok(doc.layouts.length === 3 && doc.layout === doc.layouts[2], 'NEWLAYOUT (the New sheet buttons) makes a sheet at once');
+  await type('-LAYOUT', '', first);
+  ok(doc.layout === doc.layouts[0], '-LAYOUT + Enter is still Set');
+  await type('MODEL');
+  ok(doc.inModel && doc.layouts.length === 3, 'MODEL opens the model');
+}
+
 section('Layouts and viewports');
 {
   const { doc, type, click, host: host0, log: log0 } = harness();
   await type('REC', '0,0', '10000,5000');
   doc.meta.units = 'millimeters';
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   const lay = doc.layouts[0];
   ok(lay && doc.layout === lay && lay.paper.key === 'iso-a3' && lay.paper.w === 420, 'LAYOUT makes an A3 sheet and opens it');
   const vp = [...lay.entities.values()].find((e) => e.type === 'viewport');
@@ -2735,7 +2808,7 @@ section('Entering a viewport: MSPACE, PSPACE, pan and zoom through it (0.5 VP.4;
   const { doc, type, host, log } = harness();
   await type('REC', '0,0', '10000,5000');
   doc.meta.units = 'millimeters';
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   const lay = doc.layout;
   const vp = [...lay.entities.values()].find((e) => e.type === 'viewport');
   // a View without canvases: the coordinate and state methods only
@@ -2828,7 +2901,7 @@ section('MW.90: the rest while working inside (inside-rest.js, walk.js, view.js 
   const { doc, type } = harness();
   await type('REC', '0,0', '10000,5000');
   doc.meta.units = 'millimeters';
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   const lay = doc.layout;
   const vp1 = [...lay.entities.values()].find((e) => e.type === 'viewport');
   await type('L', '10,10', '100,10', '');   // the note / title block stand-in, on the sheet
@@ -2895,7 +2968,7 @@ section('Freezing layers in one viewport: VPLAYER, frozen in new viewports (0.5 
   const { doc, type, host, log, click } = harness();
   await type('REC', '0,0', '1000,500');
   doc.change('lay', () => { doc.addLayer({ name: 'A-Wall' }); doc.addLayer({ name: 'A-Door' }); doc.addLayer({ name: 'E-Light' }); });
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   await type('MV', '300,200', '400,280');
   const vps = () => [...doc.layout.entities.values()].filter((e) => e.type === 'viewport');
   const [v1, v2] = vps();
@@ -3055,7 +3128,7 @@ section('View labels with the viewport\'s view name (0.5 WL.11)');
   const { doc, type, host, log } = harness();
   await type('REC', '0,0', '1000,500');
   doc.change('views', () => doc.setViews([{ name: 'Kitchen', cx: 250, cy: 125, w: 500, h: 250 }]));
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   const vp = [...doc.layout.entities.values()].find((e) => e.type === 'viewport');
   host.selection = new Set([vp.id]);
   await type('VPVIEW', 'V', 'kitchen');
@@ -3305,7 +3378,7 @@ section('UCS and a turned view: UCS, PLAN, TURNLEFT / TURNRIGHT / TURNWORLD (0.5
     await type('PLAN', '');
     ok(near(turns.pop(), G.rad(270)), 'PLAN (Current ucs) turns it back to the UCS');
     doc.setSpace(null);
-    await type('LAYOUT');
+    await type('LAYOUT', '');
     const n = doc.ucsPrev.length;
     await type('UCS', 'Z', '10');
     ok(doc.ucsPrev.length === n, 'on a sheet UCS says it works on the Model tab and changes nothing');
@@ -4402,8 +4475,8 @@ section('Layers frozen in one viewport (0.5 VP.1)');
     doc.add({ type: 'line', layer: 'Notes', color: null, x1: 0, y1: 200, x2: 1000, y2: 200 });
   });
   doc.meta.units = 'millimeters';
-  await type('LAYOUT');
-  await type('LAYOUT');   // a second sheet: R12 keeps it as a block, its viewports as frames with CadCraft's xdata
+  await type('LAYOUT', '');
+  await type('LAYOUT', '');   // a second sheet: R12 keeps it as a block, its viewports as frames with CadCraft's xdata
   const vps = doc.layouts.map((l) => [...l.entities.values()].find((e) => e.type === 'viewport'));
   ok(vps.length === 2 && vps.every(Boolean), 'two sheets, each with a viewport');
   for (const [i, l] of doc.layouts.entries()) doc.change('frz', () => doc.update(vps[i].id, { ...vps[i], frz: ['Notes'] }, l.entities));
@@ -4838,6 +4911,27 @@ section('Pictures: IMAGEATTACH, IMAGE, IMAGECLIP, saving and plotting (0.5 WL.14
   ok(kh.log.some((l) => l === EN('pic.added', { n: 1 })) && Pc.findPicture(kh.doc, kf.pic.file), 'IMAGE takes a file whose name contains the one the drawing names (exports add a prefix)', kh.log.slice(-3).join(' | '));
   const kseen = []; walkFn(kh.doc, [...kh.doc.everyEntity()].filter((e) => e.type === 'insert' && Pc.pictureFrame(kh.doc.blocks.get(e.block))), { stroke: () => {}, text: (c, e) => kseen.push(e.s), picture: (p) => kseen.push(p) });
   ok(kseen.some((x) => typeof x === 'object') && !kseen.includes('example-logo.png'), 'then it draws as the picture, without the stand-in name');
+  // corner grips (pictureGripHook): a corner scales the picture about the opposite one, keeping its proportions
+  {
+    const G = await load('geom.js');
+    const doc = { blocks: new Map() };
+    const pic = { file: 'a.png', x: 0, y: 0, ux: 1, uy: 0, vx: 0, vy: 1, w: 40, h: 30 };
+    doc.blocks.set('*I1', Pc.pictureBlock('*I1', pic));
+    const hook = Pc.pictureGripHook(doc), e = { type: 'insert', block: '*I1', x: 100, y: 50, sx: 2, sy: 2, rot: 0 };
+    const gs = hook.grips(e), at = (k) => gs.find((g) => g.key === k);
+    ok(gs.length === 4 && at('p') && !at('pic0') && at('pic2').x === 180 && at('pic2').y === 110, 'a picture has its insertion point and three more corner grips (the lower-left is the insertion point)', JSON.stringify(gs));
+    const big = hook.gripMove(e, 'pic2', { x: 260, y: 170 });   // the diagonal doubled: twice the size, lower-left stays
+    ok(big.x === 100 && big.y === 50 && big.sx === 4 && big.sy === 4, 'dragging the upper-right corner out along the diagonal doubles it, about the lower-left', JSON.stringify(big));
+    const off = hook.gripMove(e, 'pic2', { x: 140, y: 200 });   // off the diagonal: the projection sets the scale, both axes alike
+    ok(Math.abs(off.sx - off.sy) < 1e-12 && off.sx > 0, 'off the diagonal: still the same scale in x and y', JSON.stringify(off));
+    const lo = hook.gripMove(e, 'pic1', { x: 140, y: 80 });   // lower-right (180, 50) halfway to the fixed upper-left (100, 110): half
+    ok(Math.abs(lo.sx - 1) < 1e-12 && Math.abs(lo.x - 100) < 1e-9 && Math.abs(lo.y - 80) < 1e-9, 'the lower-right corner scales about the upper-left: the insertion point moves', JSON.stringify(lo));
+    ok(hook.gripMove(e, 'pic2', { x: 0, y: 0 }).sx > 0, 'dragged past the fixed corner: the scale stays above zero');
+    ok(hook.grips({ type: 'insert', block: 'X', x: 0, y: 0 }) === null && hook.gripMove(e, 'p', { x: 1, y: 1 }) === null, 'other blocks, and the insertion grip, are left to the usual grips');
+    G.gripHooks.add(hook);
+    ok(G.grips(e).length === 4 && G.gripMove(e, 'pic2', { x: 260, y: 170 }).sx === 4, 'through geom.js grips / gripMove once the hook is added');
+    G.gripHooks.delete(hook);
+  }
 }
 
 section('Background masks behind text: TEXTMASK (0.5 WL.8; walk.js maskLoop, MTEXT background)');
@@ -5399,7 +5493,7 @@ async function pdfCheck(bytes, name) {
   // a layout: viewport content clipped to the viewport, the frame left out (layer does not plot)
   const { doc: d2, type } = harness();
   await type('REC', '0,0', '1000,500');
-  await type('LAYOUT');
+  await type('LAYOUT', '');
   const lsheet = Pl.layoutSheet(d2, d2.layouts[0]);
   ok(lsheet.views.length === 2 && lsheet.views[0].clip.length === 4 && near(lsheet.w, 420), 'a sheet: one clipped view per viewport, then the paper');
   const llist = Pl.displayList(d2, lsheet);
@@ -6008,7 +6102,7 @@ async function readModel(bytes) {
   await type('I', 'Bolt Ø10', '600,0');
   await type('DIMTXT', '3.5');
   await type('DLI', '500,0', '600,0', '550,30');
-  await type('LAYOUT'); await type('LAYOUT');
+  await type('LAYOUT', ''); await type('LAYOUT', '');
   doc.setSpace(doc.layouts[1]);
   doc.change('rename', () => doc.setLayouts(doc.layouts.map((l, i) => (i === 1 ? { ...l, name: 'Détails 2' } : l))));
   doc.setSpace(null);
@@ -6586,6 +6680,20 @@ section('Layouts that open empty or lose a viewport (0.7 D7.18; dwg-import.js sh
   const r2 = importDwg(mk([{ name: '*Paper_Space', record: 'B1', entities: [vp('V1', 100, 75, 200, 150, 1500), vp('V2', 60, 60, 40, 30, 300)] }],
     [{ name: 'L1', block: 'B1', tabOrder: 1, limits: { min: { x: 0, y: 0 }, max: { x: 200, y: 150 } }, paper: {} }]), { versionTag: 'x' });
   ok(r2.layouts[0].entities.length === 1 && near(r2.layouts[0].entities[0].w, 40), 'an overall viewport with another scale: the first one covering all the others is taken as the sheet');
+  // AutoCAD's own listed first, 1:1 on itself but sized by the last zoom (covers nothing): the sheet's, not a window on model space
+  const vps = (h, x, y, w, hh, vh, cx, cy) => ({ ...vp(h, x, y, w, hh, vh), viewCenter: { x: cx, y: cy } });
+  const r6 = importDwg(mk([{ name: '*Paper_Space', record: 'B1', entities: [vps('V1', 1474.4, 357.8, 620.7, 272.8, 272.8, 1474.4, 357.8), vps('V2', 944, 325, 1449, 441, 286.5, 564.8, -170.3), vps('V3', 337, 54, 219, 87, 201, 1682.6, 387.7)] }],
+    [{ name: 'L1', block: 'B1', tabOrder: 1, limits: { min: { x: 0, y: 0 }, max: { x: 2000, y: 700 } }, paper: {} }]), { versionTag: 'x' });
+  ok(r6.layouts[0].entities.length === 2 && r6.layouts[0].entities.every((e) => !near(e.s, 1)), "AutoCAD's own viewport, 1:1 on itself but covering nothing, is the sheet's: the two real ones stay, no 1:1 window on model space");
+  // limits AutoCAD left at 12 × 9 that miss the sheet: the paper its plot settings name (a window plot, centred on the window)
+  const pw = { name: 'UserDefinedMetric (1800.00 x 594.00MM)', w: 1800, h: 594, units: 1, rotation: 0, plotType: 4, plotScale: 1, flags: 692, windowMin: { x: 191.13, y: -7.26 }, windowMax: { x: 1990.63, y: 586.74 } };
+  const r7 = importDwg(mk([{ name: '*Paper_Space', record: 'B1', entities: [] }],
+    [{ name: 'F1', block: 'B1', tabOrder: 1, limits: { min: { x: 0, y: 0 }, max: { x: 12, y: 9 } }, extents: { min: { x: 190.5, y: -7.3 }, max: { x: 1990.7, y: 586.8 } }, paper: pw }]), { versionTag: 'x' });
+  const p7 = r7.layouts[0].paper;
+  ok(p7.unit === 'mm' && near(p7.w, 1800) && near(p7.h, 594) && near(p7.x0, 190.88, 0.01) && near(p7.y0, -7.26, 0.01), 'limits left at 12 × 9 that miss the drawing: the sheet is the 1800 × 594 mm paper its plot settings name, laid on the plot window');
+  const r8 = importDwg(mk([{ name: '*Paper_Space', record: 'B1', entities: [] }],
+    [{ name: 'L1', block: 'B1', tabOrder: 1, limits: { min: { x: 0, y: 0 }, max: { x: 420, y: 297 } }, extents: { min: { x: 10, y: 10 }, max: { x: 400, y: 280 } }, paper: { ...pw, w: 297, h: 210 } }]), { versionTag: 'x' });
+  ok(near(r8.layouts[0].paper.w, 420) && near(r8.layouts[0].paper.h, 297), 'limits that hold the drawing still give the sheet');
   // a lone viewport at another scale is a real one
   const r3 = importDwg(mk([{ name: '*Paper_Space', record: 'B1', entities: [vp('V1', 100, 75, 100, 80, 800)] }],
     [{ name: 'L1', block: 'B1', tabOrder: 1, paper: {} }]), { versionTag: 'x' });
@@ -6795,15 +6903,17 @@ section('DWF6 ePlot (dwf.js toDwf): package, stream, fonts, formats, size');   /
   const r = await Dw.toDwf(list, { pen: 0.25, title: 'T' });
   ok(dec(r.bytes.subarray(0, 12)) === '(DWF V06.00)' && r.report.size === r.bytes.length, 'a DWF 6 package: the version, then the ZIP');
   const f = await files(r.bytes);
-  ok(f.has('manifest.xml') && f.has('descriptor.xml') && f.has('.w2d') && f.has('.ef_'), 'manifest, page descriptor, 2D stream and the embedded font', [...f.keys()].join(' '));
+  ok(f.has('manifest.xml') && f.has('descriptor.xml') && f.has('.w2d'), 'manifest, page descriptor and 2D stream', [...f.keys()].join(' '));
+  // the plot's own font goes as Arial, not embedded: Design Review reported an embedded Liberation Sans missing on every open
+  ok(!f.has('.ef_') && !dec(f.get('descriptor.xml')).includes('FontResource') && dec(f.get('.w2d')).includes("'Arial'") && !dec(f.get('.w2d')).includes('Liberation'), 'a text with no TrueType file: named Arial, nothing embedded, no Liberation Sans in the file');
   ok(dec(f.get('manifest.xml')).includes('DWF-Manifest:6.0') && /<ePlot:Paper units="mm" width="297" height="210"/.test(dec(f.get('descriptor.xml'))), 'the page is A4 in millimeters');
   const w = dec(f.get('.w2d'));
   ok(w.startsWith('(W2D V06.00)') && w.endsWith('(EndOfDWF)') && w.includes('(PlotInfo show'), 'the stream has its header, plot info and end');
-  const eot = f.get('.ef_'), ev = new DataView(eot.buffer, eot.byteOffset, eot.byteLength);
+  const eot = Dw.eotOf(new Uint8Array(fs.readFileSync(FONT_TTF)), 'Liberation Sans'), ev = new DataView(eot.buffer, eot.byteOffset, eot.byteLength);
   ok(ev.getUint32(0, true) === eot.length && ev.getUint32(8, true) === 0x00020001 && ev.getUint16(34, true) === 0x504c, 'the font is an EOT 2.1 with its size and magic', `${ev.getUint32(0, true)} ${eot.length}`);
-  ok(r.report.texts === 1 && r.report.fonts.some((x) => x.embedded) && !r.report.over, 'one text, its font embedded, under the size', JSON.stringify(r.report));
+  ok(r.report.texts === 1 && r.report.fonts.some((x) => x.family === 'Arial' && !x.embedded) && !r.report.over, 'one text, in Arial not embedded, under the size', JSON.stringify(r.report));
   const none = await Dw.toDwf(list, { fonts: 'none' }), fn = await files(none.bytes);
-  ok(!fn.has('.ef_') && none.bytes.length < r.bytes.length, 'capture none: no font in the file', `${none.bytes.length} < ${r.bytes.length}`);
+  ok(!fn.has('.ef_'), 'capture none: no font in the file');
   const geo = await Dw.toDwf(list, { textAsGeometry: true });
   ok(geo.report.textsAsGeometry === 1 && geo.report.texts === 0 && !dec((await files(geo.bytes)).get('.w2d')).includes('Ação'), 'text as geometry: outlines, no text opcode');
   const asc = await Dw.toDwf(list, { format: 'ascii' }), wa = dec((await files(asc.bytes)).get('.w2d'));
@@ -6813,6 +6923,24 @@ section('DWF6 ePlot (dwf.js toDwf): package, stream, fonts, formats, size');   /
   ok(dec((await files(await Dw.toDwf(list, { paperBoundary: false }).then((x) => x.bytes))).get('.w2d')).includes('(PlotInfo hide'), 'paper boundary off');
   // the gradient bands asked for by resolution (plot.js displayList gradientDpi)
   ok(typeof Pl.plotFont === 'function', 'plot.js exports plotFont for the DWF fonts');
+  // size on a full sheet (Carnaval F1, 2.7 MB -> 1.3 MB): what a viewport clips away is left out; small arcs go in as points of their run
+  const sheet = (v) => ({ w: 100, h: 100, name: 'S', styleFonts: {}, views: [{ pictures: [], fills: [], masks: [], points: [], texts: [], ...v }] });
+  const w2dOf = async (l, o = {}) => dec((await files((await Dw.toDwf(l, { format: 'ascii', fonts: 'none', ...o })).bytes)).get('.w2d'));
+  const far = Array.from({ length: 500 }, (_, i) => ({ k: 'L', x1: 60 + (i % 30), y1: 60, x2: 61 + (i % 30), y2: 70 }));
+  const cl = await w2dOf(sheet({ clip: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 40 }], strokes: [{ color: '#000000', lw: -3, prims: [{ k: 'L', x1: 5, y1: 5, x2: 30, y2: 30 }, ...far] }] }));
+  ok((cl.match(/ L /g) || []).length === 1, 'a viewport: the lines wholly outside its clip are not written (only the one inside)', (cl.match(/ L /g) || []).length);
+  const chain = [], h2 = Math.sin(0.2);
+  for (let i = 0; i < 200; i++) chain.push({ k: 'A', cx: 10 + i * 2 * h2, cy: 50, r: 1, a0: Math.PI / 2 - 0.2, a1: Math.PI / 2 + 0.2, rev: false });   // each arc ends where the next starts (bumps along y = 51)
+  for (const q of chain) { q.a0 = Math.PI / 2 - 0.2; q.a1 = Math.PI / 2 + 0.2; q.rev = true; }   // drawn from a1 to a0: left to right
+  const sa = await w2dOf(sheet({ strokes: [{ color: '#000000', lw: -3, prims: chain }] }));
+  const big = await w2dOf(sheet({ strokes: [{ color: '#000000', lw: -3, prims: [{ k: 'A', cx: 50, cy: 50, r: 40, a0: 0, a1: Math.PI }] }] }));
+  ok(!/[\x92’]/.test(sa) && (sa.match(/ P \d+ /g) || []).length === 1, 'two hundred small arcs that continue each other: one polyline, no arc opcode', (sa.match(/ P \d+ /g) || []).join());
+  ok(/[\x92’]/.test(big), 'a large arc stays an arc (opcode 0x92; the test decoder reads it as windows-1252)');
+  const t0 = list.views[0].texts[0];
+  const lf = { ...list, styleFonts: { Missing: 'nosuchfont.ttf' }, views: [{ ...list.views[0], texts: [{ ...t0, e: { ...t0.e, style: 'Missing' } }] }] };
+  const mf = await Dw.toDwf(lf, { format: 'ascii' }), mw = dec((await files(mf.bytes)).get('.w2d'));
+  const miss = mf.report.fonts.find((x) => x.family === 'nosuchfont');
+  ok(miss && miss.as && !mw.includes('nosuchfont') && mw.includes(miss.as), 'a font not found: its text is written in the plot\'s own font, never under a name the viewer would ask for', JSON.stringify(mf.report.fonts));
 }
 
 section('MTEXT keeps its formatting (0.7 D7.17; mtext.js)');
@@ -7982,7 +8110,7 @@ section('OLELIST: the OLE objects a DWG carries, a copy of the picture where you
   ok(saved.blocks.find((b) => /model/i.test(b.name)).entities.filter((e) => e.type === 'OLE2FRAME').length === 2, 'saving a DWG still writes the two kept OLE objects');
 }
 
-section('CTB import: a colour-dependent table from a file (0.8 DC.14; ctb.js — read from the published description, no real CTB seen)');
+section('CTB import and export: colour and named tables laid out as other programs write them (0.8 DC.14; ctb.js, stb.js)');
 {
   const { readCtb, parseBlocks } = await load('ctb.js');
   const mk = await import(pathToFileURL(path.join(ROOT, 'tools/cadcraft-test/make-ctb.mjs')).href);
@@ -8009,6 +8137,37 @@ section('CTB import: a colour-dependent table from a file (0.8 DC.14; ctb.js —
   const Ps = await load('plotstyle.js');
   const out = Ps.applyPen({ ...r.table, name: 'x' }, '#ff0000', -3);
   ok(out.color === '#8080ff' && out.lw === 0.5, 'a red (colour 1) stroke plots blue at 50 % screening (#8080ff) and 0.50 mm with the imported table', JSON.stringify(out));
+  // AutoCAD's own layout (as in AutoCAD 2027's monochrome.ctb / Grayscale.ctb): aci_table holds only names, the pens are plot_style
+  // blocks, strings have no closing quote, color_policy bit 4 = assigned colour and bit 2 = gray, custom_lineweight_table.
+  const acadCtb = ['description="', 'aci_table_available=TRUE', 'aci_table{', ' 0="Color_1', ' 1="Color_2', ' 2="Color_3', '}', 'plot_style{',
+    ' 0{', '  name="Color_1', '  color=-16777216', '  color_policy=5', '  screen=100', '  lineweight=0', '  end_style=4', '  join_style=5', ' }',
+    ' 1{', '  name="Color_2', '  color=-1', '  color_policy=3', '  screen=50', '  lineweight=2', '  end_style=4', '  join_style=5', ' }',
+    ' 2{', '  name="Color_3', '  color=-1006632961', '  color_policy=1', '  screen=100', '  lineweight=0', '  end_style=4', '  join_style=5', ' }',
+    '}', 'custom_lineweight_table{', ' 0=0.0', ' 1=0.05', ' 2=0.09', '}', ''].join('\r\n');
+  const { readTableBytes } = await load('stb.js');
+  const ra = await readTableBytes(new Uint8Array(Buffer.from(acadCtb, 'latin1')), readCtb);
+  ok(ra.ok && ra.kind === 'colour', 'an AutoCAD .ctb (pens in plot_style, aci_table_available=TRUE) is read as a colour table, not a named one', JSON.stringify(ra).slice(0, 200));
+  ok(ra.table?.pens[1]?.color === '#000000' && ra.table.pens[2]?.gray === true && !ra.table.pens[2]?.color && ra.table.pens[2]?.screen === 50 && ra.table.pens[2]?.lw === 0.09 && !ra.table.pens[3],
+    'colour 1 black (policy 5, 0xFF000000), colour 2 gray at 50 % and 0.09 mm (policy 3, row 2), colour 3 as drawn (policy 1)', JSON.stringify(ra.table?.pens));
+  const acadStb = acadCtb.replace('aci_table_available=TRUE', 'aci_table_available=FALSE').replace(/aci_table\{[^}]*\}\r\n/, '').replace(/Color_1/g, 'Normal').replace(/Color_2/g, 'Style_1');
+  const rs = await readTableBytes(new Uint8Array(Buffer.from(acadStb, 'latin1')), readCtb);
+  ok(rs.ok && rs.kind === 'named' && rs.table.styles.some((s) => s.name === 'Style_1' && s.gray && s.screen === 50), 'an AutoCAD .stb: names without the stray quote, gray from the policy', JSON.stringify(rs.table?.styles));
+  // Export: AutoCAD's header and layout (AutoCAD 2027 plotted such a file as written: red → blue 0.50 mm, green → gray at 50 %)
+  const { writeTable, tableText } = await load('stb.js');
+  const mine = { name: 'x', description: 'd', pens: { 1: { color: '#0000ff', lw: 0.5 }, 3: { gray: true, screen: 50 } } };
+  const wb = Buffer.from(await writeTable(mine));
+  const H = 'PIAFILEVERSION_2.0,CTBVER1,compress\r\npmzlibcodec', raw = wb.subarray(H.length + 12);
+  const adl = (u) => { let a = 1, c = 0; for (const x of u) { a = (a + x) % 65521; c = (c + a) % 65521; } return ((c << 16) | a) >>> 0; };
+  const zl = await import('node:zlib');
+  ok(wb.subarray(0, H.length).toString('latin1') === H && wb.readUInt32LE(H.length) === adl(raw) && wb.readUInt32LE(H.length + 4) === zl.inflateSync(raw).length && wb.readUInt32LE(H.length + 8) === raw.length,
+    'a .ctb is written with AutoCAD\'s header: CTBVER1, Adler-32 of the compressed body, its length, the compressed length');
+  const tx = tableText(mine);
+  ok(/\naci_table\{\n 0="Color_1\n/.test(tx) && /\n 0\{\n  name="Color_1\n[^}]*color=-1023409921\n  mode_color=-1023409921\n  color_policy=5\n[^}]*lineweight=13\n/.test(tx) && /\n 2\{\n  name="Color_3\n[^}]*color=-1\n  color_policy=3\n  [^}]*screen=50\n/.test(tx) && /\ncustom_lineweight_table\{\n 0=0\.0\n 1=0\.05\n/.test(tx),
+    'the text: names in aci_table, pens in plot_style, color_policy 5 / 3, lineweight row 13 = 0.50 mm, custom_lineweight_table', tx.slice(0, 300));
+  const back = await readTableBytes(new Uint8Array(wb), readCtb);
+  ok(back.ok && back.kind === 'colour' && JSON.stringify(back.table.pens) === JSON.stringify(Ps.cleanTable(mine).table.pens), 'what is written reads back the same', JSON.stringify(back.table?.pens));
+  const nb = await readTableBytes(await writeTable({ name: 'n', named: true, description: '', styles: [{ name: 'Normal' }, { name: 'Gray 30', gray: true, screen: 30 }] }), readCtb);
+  ok(nb.ok && nb.kind === 'named' && nb.table.styles.some((s) => s.name === 'Gray 30' && s.gray && s.screen === 30), 'a named table writes STBVER1 and reads back', JSON.stringify(nb));
 }
 
 section('A pasted picture kept inside the drawing; an OLE object\'s metafile painted as it is (ole.js, metafile.js, pastepic.js)');
@@ -9053,6 +9212,12 @@ section('Blocks drawn by reference on screen: built once, the same picture; leve
       const b = new BF.RunList({ ext, lod: false });
       b.stroke('a', seg(2000), -3, null); b.stroke('b', seg(1), -3, null); b.stroke('a', seg(1000), -3, null);
       const tell = (l) => l.finish()[0].lines.map((e) => e.color + e.n).join(' ');
+      // a hatch's pattern lines (cover) lie over the lines before them: a line of another look after it starts a new batch, drawn over it
+      const h = new BF.RunList({ ext, lod: false });
+      h.stroke('k', seg(4), -3, null); h.stroke('w', seg(50, 100), -3, { cover: true }); h.stroke('k', seg(3), -3, null);
+      const n0 = new BF.RunList({ ext, lod: false });
+      n0.stroke('k', seg(4), -3, null); n0.stroke('w', seg(50, 100), -3, null); n0.stroke('k', seg(3), -3, null);
+      ok(tell(h) === 'k4 w50 k3' && tell(n0) === 'k7 w50', 'the black row lines of a table drawn after a dense near-white hatch go over it (new batch); plain lines still join their open batch', tell(h) + ' / ' + tell(n0));
       ok(tell(a) === 'a20 b10' && tell(b) === 'a2000 b1 a1000' && BF.PATH_SEGS === 2500, 'lines of a look join its open batch; a full batch (2,500 segments) is followed by a new one, drawn after what was begun meanwhile', tell(a) + ' / ' + tell(b));
       // level of detail: 500 specks along a line, a line across the picture, another look after them
       const l = new BF.RunList({ ext });
@@ -9470,7 +9635,7 @@ section('As AutoCAD draws them: colours as they are; dashes centred on each run;
   pd.meta.units = 'millimeters';
   pd.linetypes.set('D', { name: 'D', description: '', pattern: [40, -40] });
   pd.change('setup', () => pd.add({ type: 'line', layer: '0', color: 1, lt: 'D', x1: 0, y1: 0, x2: 1000, y2: 0 }));
-  await ptype('LAYOUT');
+  await ptype('LAYOUT', '');
   const lay = pd.layouts[0], vp0 = [...lay.entities.values()].find((e) => e.type === 'viewport');
   pd.change('scale', () => pd.update(vp0.id, { ...vp0, s: 0.25 }, lay.entities));
   const vp = lay.entities.get(vp0.id);
@@ -9821,6 +9986,22 @@ section('A block reference outlined (hover, selection) walks its nested blocks: 
   ok(off.ops.length === 0, 'off the pane: nothing traced', off.ops.length);
   const tiny = rec(); Object.assign(v, { cx: 110, cy: 60, zoom: 0.01 }); v.traceEntity(tiny, e);
   ok(tiny.ops.length > 0 && tiny.ops.length <= 8 && tiny.ops.every((o) => o[0] !== 'A'), 'under a pixel: dots only', tiny.ops.length);
+}
+
+section('A block whose big parts alone pass the outline limit (the streets of a city) is outlined in full up to OUTLINE_HARD, and past it as its box, never each part as a box (view.js strokeOutline)');
+{
+  const { View } = await load('view.js');
+  const doc = new Doc();
+  const streets = (n) => Array.from({ length: n }, (_, i) => ({ type: 'line', layer: '0', x1: 0, y1: i * 0.01, x2: 1000, y2: i * 0.01 }));
+  doc.change('blk', () => { doc.defineBlock({ name: 'CITY', base: { x: 0, y: 0 }, entities: streets(40000) }); doc.defineBlock({ name: 'HUGE', base: { x: 0, y: 0 }, entities: streets(200000) }); });
+  let a, b; doc.change('ins', () => { a = doc.add({ type: 'insert', layer: '0', block: 'CITY', x: 0, y: 0 }).id; b = doc.add({ type: 'insert', layer: '0', block: 'HUGE', x: 0, y: 0 }).id; });
+  const v = Object.assign(Object.create(View.prototype), { doc, cx: 500, cy: 1000, zoom: 0.33, tw: 0, w: 1000, h: 700, x0: 0, y0: 0 });
+  const city = doc.get(a), huge = doc.get(b);
+  ok(!v.outlineFits([city], 40) && v.outlineFits([city], 40, 250000), 'every street longer than 40 px: past OUTLINE_MAX, under OUTLINE_HARD (drawn in full)');
+  ok(!v.outlineFits([huge], 40, 250000), 'past OUTLINE_HARD at every step');
+  const ops = []; v.traceMinPx = Infinity; try { v.traceEntity({ moveTo: (x, y) => ops.push([x, y]), lineTo: (x, y) => ops.push([x, y]), arc: () => ops.push(null) }, huge); } finally { v.traceMinPx = 0; }
+  const xs = ops.map((o) => o?.[0]), ys = ops.map((o) => o?.[1]), d = (u, w) => Math.abs(u - w) < 1e-6;
+  ok(ops.length === 5 && d(Math.min(...xs), 500 - 500 * 0.33 + 0) && d(Math.max(...xs), 500 + 500 * 0.33) && d(Math.max(...ys) - Math.min(...ys), 1999.99 * 0.33), 'past it: one rectangle, the box of the reference', ops.length);
 }
 
 section('Picking a block reference scaled unevenly or flat (sx 1, sy 0) measures only the parts near the pointer, the same distance as all its prims (geom.js distBlock / distFlat)');
