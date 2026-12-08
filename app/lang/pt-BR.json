@@ -1039,6 +1039,7 @@
   "plot.dwf.done": "Plotagem {name}: {size}, {w} × {h} mm.",
   "plot.dwf.fonts_embedded": "Fontes embutidas: {list}.",
   "plot.dwf.fonts_named": "Fontes só referenciadas (o visualizador substitui se não tiver): {list}.",
+  "plot.dwf.fonts_swapped": "Fontes não encontradas neste computador, com o texto escrito em {font} (embutida, então o visualizador não pede por elas): {list}.",
   "plot.dwf.geometry_done": {
     "one": "{n} texto gravado como contornos.",
     "other": "{n} textos gravados como contornos."
