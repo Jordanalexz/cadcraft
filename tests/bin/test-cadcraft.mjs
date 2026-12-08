@@ -3951,6 +3951,16 @@ section('Properties fields in files (cad-props P.3–P.7, part 2; dwg-props.js)'
   const { writeDxf2000 } = await load('dxf2000.js');
   const DP = await load('dwg-props.js');
   const Hatch = await load('hatch.js');
+  {   // a hatch of several apart areas and an island: every area inside no other is external (AutoCAD's Outer style fills from those)
+    const d = new Doc();
+    const sq = (x, y, s) => [x, y, x + s, y, x + s, y + s, x, y + s];
+    d.change('h', () => d.add({ type: 'hatch', layer: '0', pattern: 'ANSI31', pscale: 1, island: 'outer', loops: [sq(0, 0, 10), sq(50, 0, 10), sq(100, 0, 20), sq(105, 5, 5)] }));
+    const flagsOf = (db) => { for (const b of (db.blocks.values ? db.blocks.values() : Object.values(db.blocks))) for (const e of b.entities || []) if (e.type === 'HATCH') return e.loops.map((l) => l.flags & 1); return null; };
+    const f = flagsOf(readDwg(saveDwg(d, { version: '2018' }).bytes));
+    ok(JSON.stringify(f) === '[1,1,1,0]', 'DWG: three apart areas of one hatch are external, the square inside the third is an island', JSON.stringify(f));
+    const t = writeDxf2000(d).text.split(/\r?\n/), n92 = []; for (let k = 0; k + 1 < t.length; k++) if (t[k].trim() === '92') n92.push(Number(t[k + 1]) & 1);
+    ok(JSON.stringify(n92) === '[1,1,1,0]', 'DXF 2000: the same (group 92)', JSON.stringify(n92));
+  }
   ok(DP.trWord(40) === (0x02000000 | 153) >>> 0 && DP.trFrom(DP.trWord(40)) === 40 && DP.trFrom(DP.trWord('ByBlock')) === 'ByBlock' && DP.trWord(null) === undefined && DP.trFrom({ alpha: 153 }) === 40, 'transparency ↔ the 440 word (40 % = alpha 153), ByBlock, ByLayer');
   {
     // other applications' xdata passes through as e.xd (add-ons, ADDONS-SPEC §7.3): kept, numbers as numbers, written back
@@ -4505,6 +4515,13 @@ section('Layers frozen in one viewport (0.5 VP.1)');
   for (const [i, l] of doc.layouts.entries()) doc.change('frz', () => doc.update(vps[i].id, { ...vps[i], frz: ['Notes'] }, l.entities));
   const prims = (lay, dd = doc) => { const dl = Pl.displayList(dd, Pl.layoutSheet(dd, lay)); return dl.views.slice(0, -1).reduce((n, v) => n + v.strokes.reduce((m, st) => m + st.prims.length, 0), 0); };
   ok(prims(doc.layouts[0]) === 1, 'plotting the sheet: the viewport shows Walls only (Notes frozen in it)', prims(doc.layouts[0]));
+  {   // a viewport walks only the model objects whose box meets what it shows (a stage of millions of lines off to the side ran out of memory)
+    let far;
+    doc.change('far', () => { far = doc.add({ type: 'line', layer: 'Walls', color: null, x1: 1e6, y1: 1e6, x2: 1e6 + 10, y2: 1e6 }, doc.model); });
+    const sh = Pl.layoutSheet(doc, doc.layouts[0]), ents = [...sh.views[0].entities];
+    ok(!ents.some((e) => e.id === (far.id ?? far)) && ents.some((e) => e.layer === 'Walls') && prims(doc.layouts[0]) === 1, 'a model object far outside the viewport is not walked for it; what it shows still is', ents.length);
+    doc.change('far-', () => doc.remove(far.id ?? far, doc.model));
+  }
   const seen = []; walkFn(doc, doc.model.values(), { stroke: (c, ps) => seen.push(ps.length) }, { frozen: new Set(['NOTES']) });
   ok(seen.length === 1, 'walk.js: a frozen set leaves those layers out (names case-insensitive)', seen.length);
   ok(doc.layers.get('Notes').frozen === false && [...doc.model.values()].length === 3, 'nothing about the layer or the model changes');
@@ -7243,6 +7260,16 @@ section('MTEXT keeps its formatting (0.7 D7.17; mtext.js)');
     ok(/2 Tr/.test(content) && /0 Tr/.test(content), 'PDF: the bold run is drawn with fill + stroke, the others with fill only');
     ok((content.match(/\) Tj ET|> Tj ET/g) || []).length >= 8, 'PDF: runs, fraction parts and lines are separate text operations', (content.match(/ Tj ET/g) || []).length);
     ok(/ S\n/.test(content), 'PDF: the fraction bar and the underline are stroked');
+  }
+  {   // a plain text after a bold run: the render mode outlives ET, so the plain one says '0 Tr' itself (it came out outlined in the run's colour)
+    const zl = await import('node:zlib');
+    const pd = new Doc(); pd.load({ entities: [{ ...a, x: 10, y: 50 }, { type: 'text', layer: '0', color: 7, x: 10, y: 20, h: 3, s: 'PLAIN' }], meta: { units: 'millimeters' } });
+    const pdf = await Pl.toPdf(Pl.displayList(pd, Pl.modelSheet(pd, { area: { minX: 0, minY: 0, maxX: 100, maxY: 80 }, paper: 'iso-a4', n: 1 })), { pen: 0.25 });
+    const buf = Buffer.from(pdf.bytes);
+    let content = '';
+    for (const m of buf.toString('latin1').matchAll(/stream\r?\n/g)) { const st = m.index + m[0].length, en = buf.indexOf('endstream', st); try { content += zl.inflateSync(buf.subarray(st, en)).toString('latin1'); } catch { content += buf.subarray(st, en).toString('latin1'); } }
+    const bt = content.split('BT').find((x) => x.includes('(PLAIN) Tj'));
+    ok(content.indexOf('2 Tr') < content.indexOf('(PLAIN) Tj') && bt && / 0 Tr /.test(bt), 'PDF: a plain text after a bold run is filled only (0 Tr), not outlined', bt && bt.slice(0, 60));
   }
 }
 
