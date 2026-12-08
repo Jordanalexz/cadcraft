@@ -41,7 +41,7 @@ const FILES = [...NEW,
   'help/help.js', 'help/help.en.c8.js', 'help/help.en.search.js', 'help/help.sr-Cyrl.c8.js', 'help/help.sr-Cyrl.search.js',   // one row of "Not built yet"
   'lang/en.json', 'lang/pt-BR.json', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
   'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
-  'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js'];   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
+  'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js'];   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
 /** What the edition packer leaves out of a packed app (devshell/edition.mjs): sources rendered into the page or compiled already. */
 const NOT_PACKED = /^(ui|settings)\.inc$|\.md$|(^|\/)\.|^addons\/[^/]+\/test(\/|$)/;
 /** Sources that become the page's markup: this script does not change markup, so they must be the release's own. */
