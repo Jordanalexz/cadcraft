@@ -579,9 +579,10 @@ export function mountPlot(ctx) {
         const name = plotBase() + '.dwf';
         giveFile(new Blob([bytes], { type: 'model/vnd.dwf' }), name);
         print(t('plot.dwf.done', { name, size: mbText(bytes.length), w: fmt(list.w), h: fmt(list.h) }));
-        const emb = report.fonts.filter((f) => f.embedded).map((f) => f.family), named = report.fonts.filter((f) => !f.embedded).map((f) => f.family);
+        const emb = report.fonts.filter((f) => f.embedded).map((f) => f.family), named = report.fonts.filter((f) => !f.embedded && !f.as).map((f) => f.family), swapped = report.fonts.filter((f) => f.as);
         if (emb.length) print('  ' + t('plot.dwf.fonts_embedded', { list: emb.join(', ') }));
         if (named.length) print('  ' + t('plot.dwf.fonts_named', { list: named.join(', ') }));
+        if (swapped.length) print('  ' + t('plot.dwf.fonts_swapped', { list: swapped.map((f) => f.family).join(', '), font: swapped[0].as }));   // not found here: their text in the font the file carries, so the viewer never asks
         if (report.textsAsGeometry) print('  ' + t('plot.dwf.geometry_done', { n: report.textsAsGeometry }));
         if (report.missing) print('  ' + t('plot.dwf.missing', { n: report.missing }));
         if (report.pictures) print('  ' + t('plot.dwf.pictures', { n: report.pictures, dpi: report.pictureDpi, q: Math.round(report.pictureQuality * 100) }));

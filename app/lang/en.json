@@ -2397,6 +2397,7 @@
   "plot.dwf.done": "Plot {name}: {size}, {w} × {h} mm.",
   "plot.dwf.fonts_embedded": "Fonts embedded: {list}.",
   "plot.dwf.fonts_named": "Fonts named only (the viewer substitutes them when it lacks them): {list}.",
+  "plot.dwf.fonts_swapped": "Fonts not found on this computer, their text written in {font} (embedded, so the viewer does not ask for them): {list}.",
   "plot.dwf.geometry_done": {
     "one": "{n} text written as outlines.",
     "other": "{n} texts written as outlines."
