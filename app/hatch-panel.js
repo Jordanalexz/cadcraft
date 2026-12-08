@@ -6,7 +6,7 @@
  * a person still clicks inside areas, and the panel only changes the settings HATCH draws with (engine.hatch) or types the
  * command's own option letters for it (S select objects, U undo an area, G gradient, F a .pat file, O origin, Enter to finish).
  *
- *   installHatchPanel({ root, doc, el, t, has, colorLabel, pickColor })  sets host.hatchPanel({ engine, refresh, count }) → { update, mode, close }
+ *   installHatchPanel({ root, doc, host, el, t, has, colorLabel, pickColor? })  sets host.hatchPanel({ engine, refresh, count }) → { update, mode, close }
  *
  * Patterns: libraryEntries (hatch-lib.js): the built-in ones, brick and timber at real size, a .pat file's, "My patterns" and the
  * drawing's own. Recent patterns are kept in this browser (localStorage "cadcraft.hatch.recent"); so is where the panel was dragged.
@@ -26,11 +26,21 @@ const GROUPS = {
 const ISLANDS = ['normal', 'outer', 'ignore'];
 const SWATCH = [1, 2, 3, 4, 5, 6, 7, 8, 9];   // the first ACI colours; "More…" opens the colour dialog
 
-export function installHatchPanel({ root, doc, host, el, t, has, colorLabel, pickColor }) {
+export function installHatchPanel({ root, doc, host, el, t, has, colorLabel, pickColor = null }) {
   const icon = (n) => el('i', { className: 'bi bi-' + n, 'aria-hidden': 'true' });   // i18n-ignore (icon class)
   const loadRecent = () => { try { const a = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, MAX_RECENT) : []; } catch { return []; } };
   const saveRecent = (a) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify(a.slice(0, MAX_RECENT))); } catch { /* storage off */ } };
   const inkColor = () => '#17202b';   // the tiles are white in every theme, so the lines are dark (the theme's ink is light on a dark screen)
+  /** The browser's colour picker: '#rrggbb', or null when closed without a choice. */
+  const nativeColor = (start) => new Promise((done) => {
+    const inp = el('input', { type: 'color', value: start, style: 'position:fixed;left:-99px;top:0;opacity:0' });
+    let settled = false;
+    const end = (v) => { if (settled) return; settled = true; inp.remove(); done(v); };
+    inp.addEventListener('change', () => end(inp.value));
+    inp.addEventListener('cancel', () => end(null));
+    root.append(inp);
+    inp.click();
+  });
   const words = (name) => { const k = 'hatch.pat.' + name.toLowerCase(); return has && has(k) ? t(k) : ''; };
 
   function drawPreview(canvas, e, mm) {
@@ -103,8 +113,8 @@ export function installHatchPanel({ root, doc, host, el, t, has, colorLabel, pic
     colorSel.addEventListener('change', async () => {
       const v = colorSel.value;
       if (v === 'more') {
-        const got = await pickColor({ root, colorLabel, value: S.color === undefined ? null : S.color, layerColor: null });
-        if (got !== undefined) S.color = got;
+        if (pickColor) { const got = await pickColor({ root, colorLabel, value: S.color === undefined ? null : S.color, layerColor: null }); if (got !== undefined) S.color = got; }
+        else { const got = await nativeColor(typeof S.color === 'string' ? S.color : '#ff0000'); if (got) S.color = got; }   // no Select Color dialog in this build: the browser's own
       } else if (v === 'current') delete S.color;
       else if (v === 'bylayer') S.color = null;
       else if (v === 'byblock') S.color = 0;
