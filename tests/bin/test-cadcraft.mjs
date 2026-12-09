@@ -10103,6 +10103,36 @@ section('A pattern hatch is picked within AutoCAD’s pick box of its lines (3 p
   ok(v.pick({ x: 450, y: 50 }) === c, 'a solid hatch is still picked anywhere inside');
 }
 
+section('A grip halfway along each polyline segment and hatch edge: drag it to move the whole side, or bend an arc segment (geom.js polyMidGrips, hatch-grips.js)');
+{
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  const rect = { type: 'poly', layer: '0', closed: true, pts: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }, { x: 0, y: 5 }] };
+  const gs = G.grips(rect), mids = gs.filter((g) => g.key[0] === 'm');
+  ok(gs.filter((g) => g.key[0] === 'v').length === 4 && mids.length === 4 && mids[1].key === 'm1' && mids[1].x === 10 && mids[1].y === 2.5 && mids[3].x === 0, 'a closed rectangle: four corners and four side grips, the last side closing it', JSON.stringify(mids));
+  const r2 = G.gripMove(rect, 'm1', { x: 14, y: 2.5 });
+  ok(r2.pts[1].x === 14 && r2.pts[2].x === 14 && r2.pts[1].y === 0 && r2.pts[2].y === 5 && r2.pts[0].x === 0 && r2.pts[3].x === 0, 'dragging the right side out moves both its corners: the rectangle grows', JSON.stringify(r2.pts));
+  const r3 = G.gripMove(rect, 'm3', { x: -2, y: 2.5 });
+  ok(r3.pts[3].x === -2 && r3.pts[0].x === -2 && r3.pts[1].x === 10, 'the closing side (last vertex to the first) moves both its ends');
+  const open = { type: 'poly', layer: '0', pts: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }] };
+  ok(G.grips(open).filter((g) => g.key[0] === 'm').map((g) => g.key).join() === 'm0,m1', 'an open polyline: one per segment, none closing it');
+  const arc = { type: 'poly', layer: '0', pts: [{ x: 0, y: 0, b: 1 }, { x: 2, y: 0 }] };
+  const am = G.grips(arc).find((g) => g.key === 'm0');
+  ok(near(am.x, 1) && near(am.y, -1), 'a half-circle segment (bulge 1, counter-clockwise from 0,0 to 2,0): its grip on the arc, at 1,-1', JSON.stringify(am));
+  const flat = G.gripMove(arc, 'm0', { x: 1, y: -0.5 }), fm = G.grips(flat).find((g) => g.key === 'm0');
+  ok(flat.pts[0].x === 0 && flat.pts[1].x === 2 && near(flat.pts[0].b, 0.5) && near(fm.x, 1) && near(fm.y, -0.5), 'dragging it bends the arc through the point, the ends staying', JSON.stringify(flat.pts));
+  const over = G.gripMove(arc, 'm0', { x: 1, y: 1 });
+  ok(near(over.pts[0].b, -1), 'to the other side: the arc turns the other way');
+  ok(G.grips({ type: 'poly', layer: '0', pts: Array.from({ length: G.POLY_MID_MAX + 2 }, (_, i) => ({ x: i, y: i % 2 })) }).every((g) => g.key[0] === 'v'), 'a polyline of very many segments keeps only its vertex grips');
+  const HG = await load('hatch-grips.js');
+  const h = { type: 'hatch', layer: '0', pattern: 'SOLID', loops: [[0, 0, 10, 0, 10, 5, 0, 5]] };
+  const hm = HG.hatchGrips(h).filter((g) => g.key[0] === 'e');
+  ok(hm.length === 4 && hm[1].key === 'e0_1' && hm[1].x === 10 && hm[1].y === 2.5 && hm[3].x === 0 && hm[3].y === 2.5, 'a hatch: a grip halfway along each boundary edge, the closing one too', JSON.stringify(hm));
+  const h2 = HG.hatchGripMove(h, 'e0_1', { x: 13, y: 2.5 });
+  ok(h2.loops[0].join() === '0,0,13,0,13,5,0,5', 'dragging an edge grip moves both its corners', h2.loops[0].join());
+  ok(HG.hatchGripMove(h, 'e0_3', { x: 0, y: 4.5 }).loops[0].join() === '0,2,10,0,10,5,0,7', 'the closing edge moves its two ends (last corner and first)');
+  ok(HG.hatchGripMove(h, 'l0_1', { x: 12, y: 0 }).loops[0].join() === '0,0,12,0,10,5,0,5', 'a corner grip still moves only its corner');
+}
+
 section('Right-click on the drawing: Enter by default, a shortcut menu always or when held, holding what fits the moment (rightmenu-cad.js)');
 {
   const R = await load('rightmenu-cad.js');

@@ -1206,13 +1206,47 @@ export function txEntity(e, m) {
 export const gripHooks = new Set();
 
 /** Grip points of an entity: [{ x, y, key }]. Moving a grip = gripMove(e, key, dx, dy). */
+/**
+ * A grip halfway along each segment of a polyline, as AutoCAD draws them: key 'm<i>' for the segment from vertex i.
+ * A straight segment's grip moves the whole segment (both its vertices, by the same amount); an arc segment's grip
+ * bends the arc through the point, its ends staying. A polyline of more than POLY_MID_MAX segments has none (a traced contour).
+ */
+export const POLY_MID_MAX = 500;
+function polySegs(e) { return e.pts.length < 2 ? 0 : e.closed ? e.pts.length : e.pts.length - 1; }
+export function polyMidGrips(e) {
+  const n = e.pts.length, segs = polySegs(e), out = [];
+  if (segs > POLY_MID_MAX) return out;
+  for (let i = 0; i < segs; i++) {
+    const p = e.pts[i], q = e.pts[(i + 1) % n], c = dist(p, q);
+    if (c <= EPS) continue;   // two vertices at one place: no segment to hold
+    const b = p.b || 0, h = (c / 2) * b;   // the arc's middle: the chord's middle, out by the sagitta (bulge × half the chord), right of p→q for b > 0
+    out.push({ x: (p.x + q.x) / 2 + h * (q.y - p.y) / c, y: (p.y + q.y) / 2 - h * (q.x - p.x) / c, key: 'm' + i });
+  }
+  return out;
+}
+export function polyMidMove(e, i, to) {
+  const n = e.pts.length;
+  if (!(i >= 0 && i < polySegs(e))) return e;
+  const j = (i + 1) % n, p = e.pts[i], q = e.pts[j];
+  if (Math.abs(p.b || 0) > 1e-12) {   // the arc through p, `to` and q: bulge = tan(θ/4), the angle at `to` being π − θ/2
+    const ax = p.x - to.x, ay = p.y - to.y, bx = q.x - to.x, by = q.y - to.y;
+    const ang = Math.atan2(Math.abs(ax * by - ay * bx), ax * bx + ay * by);
+    const side = (q.x - p.x) * (to.y - p.y) - (q.y - p.y) * (to.x - p.x);   // < 0: `to` right of p→q, a positive bulge
+    const nb = Math.tan((Math.PI - ang) / 2);
+    if (!Number.isFinite(nb) || nb > 1e6) return e;   // `to` on the chord's line outside it: no arc
+    return { ...e, pts: e.pts.map((v, k) => (k === i ? { ...v, b: side < 0 ? nb : -nb } : v)) };
+  }
+  const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, dx = to.x - m.x, dy = to.y - m.y;
+  return { ...e, pts: e.pts.map((v, k) => (k === i || k === j ? { ...v, x: v.x + dx, y: v.y + dy } : v)) };
+}
+
 export function grips(e) {
   for (const h of gripHooks) { const r = h.grips(e); if (r) return r; }
   switch (e.type) {
     case 'line': return [{ x: e.x1, y: e.y1, key: 'p1' }, { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2, key: 'mid' }, { x: e.x2, y: e.y2, key: 'p2' }];
     case 'circle': return [{ x: e.cx, y: e.cy, key: 'c' }, ...[0, 1, 2, 3].map((k) => ({ x: e.cx + e.r * Math.cos(k * Math.PI / 2), y: e.cy + e.r * Math.sin(k * Math.PI / 2), key: 'r' }))];
     case 'arc': return [{ x: e.cx, y: e.cy, key: 'c' }, { ...polar({ x: e.cx, y: e.cy }, e.a0, e.r), key: 'a0' }, { ...polar({ x: e.cx, y: e.cy }, e.a1, e.r), key: 'a1' }];
-    case 'poly': return e.pts.map((p, i) => ({ x: p.x, y: p.y, key: 'v' + i }));
+    case 'poly': return [...e.pts.map((p, i) => ({ x: p.x, y: p.y, key: 'v' + i })), ...polyMidGrips(e)];
     case 'ellipse': return [{ x: e.cx, y: e.cy, key: 'c' }];
     case 'spline': return e.fit ? e.fit.map((p, i) => ({ x: p.x, y: p.y, key: 'f' + i })) : e.ctrl.slice(0, e.periodic ? e.ctrl.length - e.degree : e.ctrl.length).map((p, i) => ({ x: p.x, y: p.y, key: 'c' + i }));
     case 'text': case 'point': case 'insert': case 'xline': case 'ray': return [{ x: e.x, y: e.y, key: 'p' }];
@@ -1234,7 +1268,10 @@ export function gripMove(e, key, to) {
     case 'arc':
       if (key === 'c') return { ...e, cx: to.x, cy: to.y };
       return { ...e, [key]: normAngle(Math.atan2(to.y - e.cy, to.x - e.cx)) };
-    case 'poly': { const i = +key.slice(1); return { ...e, pts: e.pts.map((p, j) => (j === i ? { ...p, x: to.x, y: to.y } : p)) }; }
+    case 'poly': {
+      if (key[0] === 'm') return polyMidMove(e, +key.slice(1), to);
+      const i = +key.slice(1); return { ...e, pts: e.pts.map((p, j) => (j === i ? { ...p, x: to.x, y: to.y } : p)) };
+    }
     case 'ellipse': return { ...e, cx: to.x, cy: to.y };
     case 'spline': return key[0] === 'f' ? splineEditFit(e, +key.slice(1), to) : splineMoveCtrl(e, +key.slice(1), to);
     case 'text': case 'point': case 'insert': case 'xline': case 'ray': return { ...e, x: to.x, y: to.y };

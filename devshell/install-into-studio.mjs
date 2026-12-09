@@ -41,6 +41,8 @@ const FILES = [...NEW,
   'help/help.js', 'help/help.en.c8.js', 'help/help.en.search.js', 'help/help.sr-Cyrl.c8.js', 'help/help.sr-Cyrl.search.js',   // one row of "Not built yet"
   'lang/en.json', 'lang/pt-BR.json', 'lang/pt-PT.json', 'cadcraft.css', 'input-cadcraft.js', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
   'hatch.js',   // a hatch too dense to draw is picked on its pattern's lines (view.js familyDist: hatchFamilies)
+  'hatch-grips.js',   // a grip halfway along each hatch edge (with geom.js's on polyline segments)
+  'access.js',   // the screen reader names those grips 'midpoint'
   'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
   'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js',
   'propsui-grid.js', 'propsui-none.js', 'props.js', 'cadui-corner.js',
