@@ -1267,6 +1267,11 @@ body.ws-skin-pro :is(.cc-cmd-btn, .cc-cmd-grip) { color: var(--pro-muted); borde
 /* FX.606: the sheet tabs' right-click menu, rename in place, drag-to-reorder mark */
 .cc-tabmenu { max-height: none; min-width: 13rem; }
 .cc-tabmenu button .bi { width: 1.1rem; text-align: center; }
+/* the right button's shortcut menu on the drawing (rightmenu-cad.js): compact rows, icon then words, as tall as the window allows */
+.cc-menu-list.cc-dynvis.cc-rightmenu { max-height: calc(100vh - 1rem); min-width: 13rem; }   /* over .cc-dynvis's 50vh: the whole menu shows */
+.cc-rightmenu button { justify-content: flex-start; align-items: center; gap: .55rem; padding: .22rem .75rem; font-size: .8125rem; }
+.cc-rightmenu button .bi { width: 1.1rem; text-align: center; }
+.cc-rightmenu hr { margin: .15rem 0; }
 .cc-tab-edit { width: 12rem; max-width: 60vw; background: #fff; color: #111; padding: .15rem .4rem; }
 .cc-tab.is-drop-before { box-shadow: inset 3px 0 0 var(--action); }
 .cc-tab.is-drop-after { box-shadow: inset -3px 0 0 var(--action); }

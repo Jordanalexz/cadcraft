@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 const BASE = '0.13.0';
 const TAG = 'cadcraft-v' + BASE;
 /** Files of this branch the release does not have. */
-const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
+const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js', 'rightmenu-cad.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
 /** Every file under app/ that differs from the release (git diff --name-only cadcraft-v0.13.0 -- app), but for the sources a packed app does not hold (.md, .inc). */
 const FILES = [...NEW,
   'view.js', 'walk.js', 'geom.js', 'doc.js', 'cadcraft.js', 'cadui-toolbar.js', 'drawaids-ui.js', 'lwdisplay.js', 'linetypes.js', 'hatch-gradient.js', 'blocks-panel.js',   // the view, colours, lineweights and sheets as AutoCAD shows them
