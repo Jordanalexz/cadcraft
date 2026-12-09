@@ -44,6 +44,8 @@ export const DWF_DEFAULTS = Object.freeze({
   textAsGeometry: false,   // TrueType text as filled outlines (no font needed to view it)
   format: 'compressed',    // 'compressed' (binary, deflated) | 'uncompressed' (binary, stored) | 'ascii' (ASCII drawing opcodes, deflated)
   layers: true, paperBoundary: true, preview: false, background: '#ffffff',
+  lineweights: false,      // false: every line as thin as the viewer can draw it (LineWeight 0), as AutoCAD's DWF of a drawing plotted without
+                           // lineweights; a wide polyline is a filled band and keeps its width. true: each line with its lineweight (or the pen)
   maxBytes: 2 * 1024 * 1024,
 });
 const FLOOR = { quality: 0.85, color: 200, bw: 300 };   // pictures are never written below this (see the head comment)
@@ -215,10 +217,19 @@ class W2d {
     this.rel32(X0, Y0); this.i32(X1 - X0); this.i32(Y1 - Y0); this.cx = X1; this.cy = Y1;
     this.i32(0); this.i32(bytes.length); this.raw(bytes); this.asc('}');
   }
-  viewport(loop) {   // mm [x, y, …], or null for none
+  viewport(loop, m = null) {   // mm [x, y, …], or null for none; m: the view's drawing units → mm on the sheet (its Units)
     if (!loop) { this.asc("(Viewport '')"); return; }
     const pts = []; for (let i = 0; i + 1 < loop.length; i += 2) pts.push(this.X(loop[i]) + ',' + this.X(loop[i + 1]));
-    this.asc(`(Viewport '' (Contour 1 ${pts.length} ${pts.join(' ')}))`);
+    this.asc(`(Viewport '' (Contour 1 ${pts.length} ${pts.join(' ')})${m ? ' ' + this.unitsOf(m) : ''})`);
+  }
+  /**
+   * Units: what the viewer measures in. The matrix takes a point in drawing units to logical units ([x y 0 1] times it, as
+   * AutoCAD writes it: one for the sheet in mm, one per viewport). Without it Design Review measured on the sheet, not in
+   * the drawing's units (a 9 m line at 1:100 read 900 mm: paper, not model). m = [a b c d e f]: x' = a x + c y + e (geom.js).
+   */
+  unitsOf(m) {
+    const k = this.k, f = (v) => String(+(v * k).toPrecision(12));
+    return `(Units '' ((${f(m[0])} ${f(m[1])} 0 0)(${f(m[2])} ${f(m[3])} 0 0)(0 0 1 0)(${f(m[4])} ${f(m[5])} 0 1)))`;
   }
   bytes() { return this.b.slice(0, this.n); }
 }
@@ -319,6 +330,28 @@ export function eotOf(ttf, family) {
 const glyphOf = (font, ch) => { let g = font.glyph(ch.codePointAt(0)); if (!g && SUBST[ch]) g = font.glyph(SUBST[ch].codePointAt(0)); return g; };
 
 /**
+ * The family name a TrueType font gives itself (its 'name' table, name 1): what Windows lists it under and what a viewer such as
+ * Design Review looks for. A style names a file (technic_.ttf), and the file name is often not that name. '' when it has none.
+ */
+export function ownFamily(font) {
+  const t = font?.tables?.get('name'), v = font?.view;
+  if (!t || !v || t.len < 6) return '';
+  const at = t.off, end = t.off + t.len, n = v.getUint16(at + 2), strs = at + v.getUint16(at + 4);
+  let best = '', rank = 0;
+  for (let i = 0; i < n && at + 18 + 12 * i <= end; i++) {
+    const r = at + 6 + 12 * i, pid = v.getUint16(r), eid = v.getUint16(r + 2), lang = v.getUint16(r + 4);
+    const len = v.getUint16(r + 8), o = strs + v.getUint16(r + 10);
+    if (v.getUint16(r + 6) !== 1 || o + len > end) continue;
+    let s = '', k = 0;
+    if (pid === 3 || pid === 0) { for (let j = 0; j + 1 < len; j += 2) s += String.fromCharCode(v.getUint16(o + j)); k = pid === 3 && lang === 0x409 ? 3 : 2; }   // UTF-16BE; US English Windows first
+    else if (pid === 1 && eid === 0) { for (let j = 0; j < len; j++) s += String.fromCharCode(v.getUint8(o + j)); k = 1; }   // Mac Roman (ASCII part)
+    s = s.trim();
+    if (s && k > rank) { best = s; rank = k; }
+  }
+  return best;
+}
+
+/**
  * The fonts the sheets' texts use. Each text style's TrueType file is looked for (pdf-textfont.js); text with none (or a stroke
  * font) prints in the plot's own font: measured (and drawn as geometry) with Liberation Sans, but named Arial and not embedded.
  * Liberation Sans has Arial's widths, and Arial is on every Windows; a viewer such as Design Review ignores an embedded font it
@@ -336,7 +369,8 @@ async function facesFor(lists, opts) {
     if (!want) { faces.set(st, baseFace); continue; }
     if (!byFile.has(file)) {
       const got = await loadStyleFont(file);
-      byFile.set(file, { name: want.family, family: want.family, font: got.font || null, used: new Set(), why: got.font ? '' : got.code });
+      const fam = (got.font && ownFamily(got.font)) || want.family;   // technic_.ttf is "Technic" to Windows: under its file name the viewer reports it missing
+      byFile.set(file, { name: fam, family: fam, font: got.font || null, used: new Set(), why: got.font ? '' : got.code });
     }
     const face = byFile.get(file);
     faces.set(st, face.font ? face : baseFace);   // not found (or a Type 1 .pfb): the plot's own font (Arial, which every Windows viewer has)
@@ -510,6 +544,7 @@ function sheetStream(list, opts, faces, pics, report) {
   w.asc('(W2D V06.00)'); w.asc("(Creator 'CadCraft')");
   w.asc(`(View 0,0 ${W},${H})`);
   w.asc(`(PlotInfo ${opts.paperBoundary ? 'show' : 'hide'} 0 mm ${num(list.w)} ${num(list.h)} 0 0 ${num(list.w)} ${num(list.h)} ((${1 / k} 0 0)(0 ${1 / k} 0)(0 0 1)))`);
+  w.asc(w.unitsOf([1, 0, 0, 1, 0, 0]));   // the sheet itself measures in mm
   w.setStyle('round', 'round');
   const layerIds = new Map();
   const layer = (x) => {
@@ -520,7 +555,9 @@ function sheetStream(list, opts, faces, pics, report) {
   const geometry = !!opts.textAsGeometry;
   for (const v of list.views) {
     const clip = v.clip && v.clip.length >= 3 ? v.clip.flatMap((p) => [p.x, p.y]) : null;
-    if (clip) w.viewport(clip);
+    // a view with no clip (the sheet's own objects, or a model plot) gets the whole sheet as its viewport, so it can carry its units
+    const vp = clip || (v.toMm ? [0, 0, list.w, 0, list.w, list.h, 0, list.h] : null);
+    if (vp) w.viewport(vp, v.toMm || null);
     // what lies wholly outside the view's clip is never seen: left out (a viewport on part of a big model wrote all of it)
     const cb = clip ? boxOf(clip) : null, pad = cb ? Math.max(opts.pen, 2) : 0;
     const outBox = (x0, y0, x1, y1) => !!cb && (x1 < cb[0] - pad || x0 > cb[2] + pad || y1 < cb[1] - pad || y0 > cb[3] + pad);
@@ -547,7 +584,7 @@ function sheetStream(list, opts, faces, pics, report) {
     }
     for (const s of v.strokes) {
       layer(s); w.setColor(s.color, s.alpha);
-      w.setWeight(Math.max(1, Math.round((s.lw >= 0 ? Math.max(s.lw, 0.05) : opts.pen) * k)));
+      w.setWeight(opts.lineweights ? Math.max(1, Math.round((s.lw >= 0 ? Math.max(s.lw, 0.05) : opts.pen) * k)) : 0);
       w.setStyle(s.cap || 'round', s.join || 'round');
       let run = null;
       const flush = () => { if (run && run.length >= 4) w.polyline(run); run = null; };
@@ -578,7 +615,7 @@ function sheetStream(list, opts, faces, pics, report) {
       w.polyline([w.X(p.x), w.X(p.y)]);
     }
     for (const t of v.texts) { layer(t); textOut(w, t, faces.faceOf(t.e.style), geometry, report); }
-    if (clip) w.viewport(null);
+    if (vp) w.viewport(null);
   }
   w.asc('(EndOfDWF)');
   return w.bytes();

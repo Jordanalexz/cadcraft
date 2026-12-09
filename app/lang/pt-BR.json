@@ -1038,6 +1038,7 @@
   "plot.dwf.max.title": "As imagens são gravadas em resolução menor, nunca abaixo de 200 dpi em cor, 300 dpi em preto e branco e qualidade JPEG 85 %, até o arquivo caber; linhas, preenchimentos e textos nunca perdem definição. 0: sem limite",
   "plot.dwf.layers": "Incluir informações de camadas",
   "plot.dwf.boundary": "Mostrar limites do papel",
+  "plot.dwf.lineweights": "Usar as espessuras de linha (desligado: toda linha fina, como o DWF do AutoCAD; polilinhas com largura continuam grossas)",
   "plot.dwf.preview": "Salvar visualização no DWF",
   "plot.dwf.note": "As fontes são embutidas só com os caracteres que a folha usa, para o arquivo ficar pequeno.",
   "plot.dwf.reset": "Padrões",
