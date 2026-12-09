@@ -10375,6 +10375,38 @@ section('A grip halfway along each hatch edge: drag it to move the whole edge (h
   ok(HG.hatchGripMove(h, 'l0_1', { x: 12, y: 0 }).loops[0].join() === '0,0,12,0,10,5,0,5', 'a corner grip still moves only its corner');
 }
 
+section('The hatch bar: a selected hatch takes a new pattern, scale, angle or colour; the scale arrows step gradually and never reach 0 (hatch-restyle.js)');
+{
+  const R = await load('hatch-restyle.js');
+  const seq = (v, dir, n) => { const out = [v]; for (let i = 0; i < n; i++) out.push(v = R.scaleStep(v, dir)); return out.join(' '); };
+  ok(seq(1, -1, 3) === '1 0.9 0.8 0.7' && seq(0.2, -1, 3) === '0.2 0.1 0.09 0.08', 'down from 1: 0.9, 0.8 …; past 0.1 by hundredths', seq(0.2, -1, 3));
+  ok(R.scaleStep(0.01, -1) === 0.009 && R.scaleStep(0.001, -1) > 0, 'never 0: each power of ten has its own steps');
+  ok(seq(0.8, 1, 4) === '0.8 0.9 1 2 3' && seq(20, -1, 3) === '20 10 9 8', 'up: 0.9, 1, 2, 3; down from 20: 10, 9, 8', seq(0.8, 1, 4) + ' / ' + seq(20, -1, 3));
+  ok(R.scaleStep(1.5, -1) === 1 && R.scaleStep(1.5, 1) === 2 && R.scaleStep(0, 1) === 1 && R.scaleStep(NaN, -1) === 1, 'a typed 1.5 steps to 1 or 2; nothing usable starts at 1');
+  const loops = [[0, 0, 10, 0, 10, 5, 0, 5]];
+  const h = { type: 'hatch', id: 7, layer: '0', color: null, loops, pattern: 'ANSI31', pscale: 1, pangle: 0 };
+  const L0 = R.lookOf(h);
+  ok(L0.pattern === 'ANSI31' && L0.scale === 1 && L0.angle === 0 && L0.color === null && L0.tr === 0, 'its look', JSON.stringify(L0));
+  const net = R.restyle(h, { pattern: 'NET' });
+  ok(net.pattern === 'NET' && net.pscale === 1 && net.loops === loops && net.id === 7 && !net.solid, 'another pattern: the same boundary, scale and angle');
+  const solid = R.restyle(h, { pattern: 'SOLID' });
+  ok(solid.solid === true && !('pattern' in solid) && R.lookOf(solid).pattern === 'SOLID', 'solid fill');
+  const back = R.restyle(solid, { pattern: 'ANSI37', scale: 2 });
+  ok(back.solid === false && back.pattern === 'ANSI37' && back.pscale === 2, 'from solid back to a pattern');
+  const col = R.restyle({ ...h, tr: 40 }, { color: 1, tr: 0 });
+  ok(col.color === 1 && !('tr' in col) && col.pattern === 'ANSI31' && col.pscale === 1, 'colour and transparency alone: the pattern stays; transparency 0 takes it off');
+  const lib = new Map([['MYPAT', { lines: [{ angle: 0, x: 0, y: 0, dx: 0, dy: 1, dashes: [] }] }]]);
+  const mine = R.restyle(h, { pattern: 'MYPAT' }, lib);
+  ok(mine.pattern === 'MYPAT' && mine.patdef === lib.get('MYPAT').lines, 'a pattern read from a .pat file carries its lines');
+  const file = { ...h, pattern: 'ANSI37', pscale: 50, patlines: [{ angle: 45, x: 1, y: 0, dx: 0, dy: 6.25, dashes: [2, -1] }] };
+  const big = R.restyle(file, { scale: 60 });
+  ok(big.pscale === 60 && Math.abs(big.patlines[0].dy - 7.5) < 1e-9 && Math.abs(big.patlines[0].dashes[0] - 2.4) < 1e-9 && big.patlines[0].angle === 45, "a file's own pattern lines: scaled by the change (50 to 60: 1.2 times)", JSON.stringify(big.patlines));
+  const turned = R.restyle(file, { angle: Math.PI / 2 });
+  ok(Math.abs(turned.patlines[0].angle - 135) < 1e-9 && Math.abs(turned.patlines[0].x) < 1e-9 && Math.abs(turned.patlines[0].y - 1) < 1e-9, 'and turned by the change of angle');
+  ok(R.restyle(file, { color: 3 }).patlines === file.patlines, 'a colour change leaves them as they are');
+  ok(!('patlines' in R.restyle(file, { pattern: 'NET' })), 'another pattern drops them');
+}
+
 section('Right-click on the drawing: Enter by default, a shortcut menu always or when held, holding what fits the moment (rightmenu-cad.js)');
 {
   const R = await load('rightmenu-cad.js');
