@@ -131,6 +131,7 @@ import { installFill } from './fill-cmd.js';   // PLAN2D.6: FILL, Properties ›
 import './hatchlib-cmd.js';   // PLAN2D.6: HATCHLIB, the hatch library and pattern editor
 import { installHatchLibrary } from './hatchlib-ui.js';   // PLAN2D.6
 import { pickColor } from './color-dialog.js';
+import { mountHatchBar } from './hatch-bar.js';   // select a hatch: a small bar changes its pattern, scale, angle, colour
 import { installHatchPanel } from './hatch-panel.js';   // the Hatch panel HATCH opens
 import './drawaids-cmd.js';   // PLAN2D.7: MODELBG, ORIGINMARK
 import { installDrawAids } from './drawaids-ui.js';   // PLAN2D.7: Settings › Model background and Origin marker
@@ -1618,6 +1619,7 @@ function init(root) {
 
 
   ui.stage.append(beBar);
+  mountHatchBar({ root, stage: ui.stage, doc, host, engine, el, t, colorLabel, pickColor, openProps: () => props.open() });
 
   const { quickSelectDialog, findDialog } = mountSelectDialogs({
     doc, colorLabel, focusCommandLine, root,
