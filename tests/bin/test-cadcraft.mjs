@@ -10378,6 +10378,8 @@ section('Right-click on the drawing: Enter by default, a shortcut menu always or
   ok(none[0] === 'LINE' && none.includes('UNDO') && none.includes('ZOOM E') && !none.includes('ERASE'), 'nothing selected: Repeat, Undo, Zoom; no edits', none.join(' '));
   const blk = texts([ins]);
   ok(['ERASE', 'MOVE', 'COPY', 'EXPLODE', 'BEDIT', 'PROPERTIES', 'deselect'].every((c) => blk.includes(c)) && !blk.includes('TEXTEDIT') && !blk.includes('UNDO'), 'a block selected: the edits and its own (Explode, Block editor)', blk.join(' '));
+  const be = R.menuEntries({ engine, doc, selection: new Set([ins]) }).find((x) => x.text === 'BEDIT');
+  ok(be && be.answer === 'CHAIR', 'Block editor from the menu answers its name prompt with the selected block: straight into it', JSON.stringify(be));
   const tx = texts([txt]);
   ok(tx.includes('TEXTEDIT') && !tx.includes('EXPLODE'), 'a text selected: Edit text, no Explode', tx.join(' '));
   engine.waiting = { kind: 'point', opts: { options: [{ key: 'A', label: 'Arc' }, { key: 'X', label: 'Hidden', hidden: true }, { key: 'U', label: 'Undo' }] } };

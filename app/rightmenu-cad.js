@@ -34,7 +34,7 @@ export function rightClickAction(setting, heldMs) {
 const known = (text) => !!lookup(String(text).trim().split(/\s+/)[0]);
 
 /**
- * The entries for this moment: [{ label, icon, text | key | act }] or 'sep'. `ctx`: { engine, doc, selection (Set) }.
+ * The entries for this moment: [{ label, icon, text (+ answer: to its first prompt) | key | act }] or 'sep'. `ctx`: { engine, doc, selection (Set) }.
  * Pure but for engine.optionText and lookup: tested in Node.
  */
 export function menuEntries({ engine, doc, selection }) {
@@ -73,7 +73,8 @@ export function menuEntries({ engine, doc, selection }) {
     const e = ents[0];
     if (e.type === 'insert') {
       sep();
-      push(cmd(t('rmenu.explode'), 'bi-box-arrow-up-right', 'EXPLODE'), cmd(t('rmenu.bedit'), 'bi-pencil-square', 'BEDIT'));
+      const be = cmd(t('rmenu.bedit'), 'bi-pencil-square', 'BEDIT');
+      push(cmd(t('rmenu.explode'), 'bi-box-arrow-up-right', 'EXPLODE'), be && { ...be, answer: e.block });   // BEDIT's name prompt answered: straight into this block
       if (e.attrs && Object.keys(e.attrs).length) push(cmd(t('rmenu.attedit'), 'bi-input-cursor-text', 'EATTEDIT'));
     } else if (e.type === 'text' || e.type === 'mleader') { sep(); push(cmd(t('rmenu.textedit'), 'bi-input-cursor-text', 'TEXTEDIT')); }
   } else if (ents.every((e) => e.type === 'insert')) { sep(); push(cmd(t('rmenu.explode'), 'bi-box-arrow-up-right', 'EXPLODE')); }
@@ -102,6 +103,7 @@ export function mountRightMenuCad({ root, ui, engine, doc, host, submit, rightCl
     if (x.act === 'deselect') { host.setSelection(new Set()); return; }
     if (x.key !== undefined) { ui.input.value = x.key; submit(); return; }
     await runText(x.text);
+    if (x.answer !== undefined) { await new Promise((ok) => setTimeout(ok, 0)); if (engine.waiting?.kind === 'string') { ui.input.value = x.answer; submit(); } }
   }
   /** Open the menu at window point (cx, cy). false: nothing to show. */
   function open(cx, cy) {
