@@ -10133,6 +10133,39 @@ section('A grip halfway along each polyline segment and hatch edge: drag it to m
   ok(HG.hatchGripMove(h, 'l0_1', { x: 12, y: 0 }).loops[0].join() === '0,0,12,0,10,5,0,5', 'a corner grip still moves only its corner');
 }
 
+section('SHXFONTS Remove: a removed font stays out when its folder is read again, as Studio does at start (shx-cmd.js)');
+{
+  const ls = new Map(), hadLs = 'localStorage' in globalThis, oldLs = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)), removeItem: (k) => ls.delete(k) };
+  const { LIB } = await load('shx-text.js');
+  const before = new Map(LIB.items);
+  try {
+    const C = await load('shx-cmd.js');
+    const SD = path.join(ROOT, 'fixtures/shx');
+    const b = { listDir: async () => ['cc-block.shx', 'CC-BIG.SHX', 'notes.txt'].map((name) => ({ name, dir: false })), readFile: async (p) => fs.readFileSync(path.join(SD, path.basename(p).toLowerCase())) };
+    LIB.items.clear();
+    let r = await C.loadFolder('C:\Fonts', b);
+    ok(r.found === 2 && LIB.has('cc-block') && LIB.has('cc-big'), 'the folder: its two fonts', JSON.stringify(r));
+    ls.set('cadcraft.shx.folder', 'C:\Fonts');
+    const { type, log } = harness();
+    await type('SHXFONTS', 'R', 'cc-block');
+    ok(!LIB.has('cc-block') && C.skipped.all().join() === 'cc-block' && log.some((s) => /stay out when the folder is read again/.test(s)), 'Remove forgets it and remembers it was removed', log.slice(-3).join(' | '));
+    r = await C.loadFolder('C:\Fonts', b);
+    ok(r.found === 1 && !LIB.has('cc-block') && LIB.has('cc-big'), 'the folder read again (as at start): the removed font stays out', JSON.stringify(r));
+    await type('SHXFONTS', 'L');
+    ok(log.some((s) => /left out of the folder: cc-block/.test(s)), 'List names it');
+    C.skipped.drop(['CC-BLOCK.SHX']);
+    r = await C.loadFolder('C:\Fonts', b);
+    ok(r.found === 2 && LIB.has('cc-block') && !C.skipped.all().length, 'picked again by hand (Files): it comes back with the folder');
+    await type('SHXFONTS', 'R', 'cc-big');
+    await type('SHXFONTS', 'C');
+    ok(!C.skipped.all().length && !ls.has('cadcraft.shx.skip') && !ls.has('cadcraft.shx.folder') && !LIB.items.size, 'Clear forgets the fonts, the folder and the removed list');
+  } finally {
+    LIB.items.clear(); for (const [k, v] of before) LIB.items.set(k, v); LIB.changed();
+    if (hadLs) globalThis.localStorage = oldLs; else delete globalThis.localStorage;
+  }
+}
+
 section('The hatch bar: a selected hatch takes a new pattern, scale, angle or colour; the scale arrows step gradually and never reach 0 (hatch-restyle.js)');
 {
   const R = await load('hatch-restyle.js');
