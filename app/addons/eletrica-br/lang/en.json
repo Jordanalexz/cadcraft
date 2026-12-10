@@ -119,5 +119,9 @@
   "err.unif.modelo": "The sheet has no CIRCUITO block in the DJ state to copy for the circuits.",
   "aviso.unif.dr": "{n} RCD(s) not drawn: the sheet has no CIRCUITO in the DR_H state to copy.",
   "done.unif": "Single-line diagram of {nome} built on sheet {folha}: {n} circuit(s), main breaker {dj} A.",
-  "cmd.brunifilar.help": "Builds the panel's single-line diagram on the DUG sheet, with the sheet's own blocks."
+  "cmd.brunifilar.help": "Builds the panel's single-line diagram on the DUG sheet, with the sheet's own blocks.",
+  "ask.frente.onde": "Where to put the panel's front view (lower left corner)?",
+  "done.frente": "Front view of {nome} drawn.",
+  "done.frente.atual": "Front view of {nome} updated where it already was.",
+  "cmd.brfrente.help": "Draws the panel's front view (layout): enclosure, rails, labelled breakers, SPD, RCD and neutral and earth bars."
 }

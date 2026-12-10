@@ -119,5 +119,9 @@
   "err.unif.modelo": "A prancha não tem nenhum bloco CIRCUITO no estado DJ para servir de modelo dos circuitos.",
   "aviso.unif.dr": "{n} DR(s) sem desenho: a prancha não tem um CIRCUITO no estado DR_H para copiar.",
   "done.unif": "Unifilar do {nome} montado na folha {folha}: {n} circuito(s), disjuntor geral {dj} A.",
-  "cmd.brunifilar.help": "Monta o diagrama unifilar do quadro na prancha DUG, com os blocos da própria prancha."
+  "cmd.brunifilar.help": "Monta o diagrama unifilar do quadro na prancha DUG, com os blocos da própria prancha.",
+  "ask.frente.onde": "Onde pôr a vista frontal do quadro (canto inferior esquerdo)?",
+  "done.frente": "Vista frontal do {nome} desenhada.",
+  "done.frente.atual": "Vista frontal do {nome} atualizada no lugar onde já estava.",
+  "cmd.brfrente.help": "Desenha a vista frontal do quadro (montagem): caixa, trilhos, disjuntores com etiqueta, DPS, IDR e barras de neutro e terra."
 }
