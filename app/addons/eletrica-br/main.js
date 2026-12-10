@@ -35,7 +35,7 @@ export function activate(api) {
   const cmd = (name, aliases, fn) => api.commands.add(name, aliases.filter((a) => !api.commands.has(a)), fn, { help: () => t('cmd.' + name.toLowerCase() + '.help') });
   const dados = (e) => { try { return e && e.xd ? api.data.get(e) : null; } catch { return null; } };
   const gravar = (doc, id, d) => { const e = doc.entities.get(id); if (e) doc.update(id, api.data.set(e, d), doc.entities); };
-  const projeto = (doc) => ler(doc.entities.values(), dados);
+  const projeto = (doc) => ler(doc.entities.values(), dados, doc.blocks);
   const ultimo = { circ: '', papel: 'tomada', va: { ...VA_PADRAO } };
   const regras = () => ({ ...REGRAS_PADRAO, ...(api.storage.get('regras') || {}) });
 
@@ -124,7 +124,7 @@ export function activate(api) {
       const nome = (await str(c, 'ask.quadro.nome', {}, def)).toUpperCase();
       const copia = nomes.has(nome);
       const d = copia ? { k: 'qd', nome, copia: true } : { ...QUADRO_PADRAO, k: 'qd', nome };
-      doc.change('BRQUADRO', () => { const ent = doc.add(insertDoModelo(mod, p, rot), doc.entities); gravar(doc, ent.id, d); });
+      doc.change('BRQUADRO', () => { const ent = doc.add(insertDoModelo(mod, p, rot, doc.blocks), doc.entities); gravar(doc, ent.id, d); });
       c.print(t(copia ? 'done.quadro.copia' : 'done.quadro.posto', { nome, tensao: d.tensao, sistema: d.sistema }));
       return;
     }
@@ -189,7 +189,7 @@ export function activate(api) {
         continue;
       }
       if (!p || p.option) break;
-      doc.change('BRPONTO', () => { const ent = doc.add(insertDoModelo(mod, p, rot), doc.entities); gravar(doc, ent.id, { k: 'pt', papel, va, circ: '' }); });
+      doc.change('BRPONTO', () => { const ent = doc.add(insertDoModelo(mod, p, rot, doc.blocks), doc.entities); gravar(doc, ent.id, { k: 'pt', papel, va, circ: '' }); });
       n++;
     }
     if (n) c.print(t('done.pontos', { n }));
@@ -204,7 +204,7 @@ export function activate(api) {
   /** O quadro principal mais perto de um ponto. */
   const quadroPerto = (m, p) => {
     let best = null;
-    for (const q of m.quadros.filter((x) => !x.d.copia)) if (!best || manh(q.e, p) < manh(best.e, p)) best = q;
+    for (const q of m.quadros.filter((x) => !x.d.copia)) if (!best || manh(q.p, p) < manh(best.p, p)) best = q;
     return best;
   };
 
@@ -221,7 +221,7 @@ export function activate(api) {
     const soltos = pontosSoltos(m);
     if (!soltos.length) return 0;
     const porQuadro = new Map();
-    for (const p of soltos) { const q = quadroPerto(m, p.e); if (!q) continue; if (!porQuadro.has(q)) porQuadro.set(q, []); porQuadro.get(q).push(p); }
+    for (const p of soltos) { const q = quadroPerto(m, p.p); if (!q) continue; if (!porQuadro.has(q)) porQuadro.set(q, []); porQuadro.get(q).push(p); }
     let prox = ordem(proximoCircuito(m));
     const conta = {};
     for (const c of m.circuitos) conta[c.d.tipo] = (conta[c.d.tipo] || 0) + 1;
@@ -229,12 +229,12 @@ export function activate(api) {
     let n = 0;
     for (const [q, pts] of porQuadro) {
       const vfn = (q.d.tensao || 380) / (q.d.sistema === 'F+N' ? 1 : Math.sqrt(3));
-      const grupos = agrupar(pts.map((p) => ({ id: p.id, x: p.e.x, y: p.e.y, papel: p.d.papel, va: p.d.va })), q.e, { ...regras(), vfn });
+      const grupos = agrupar(pts.map((p) => ({ id: p.id, x: p.p.x, y: p.p.y, papel: p.d.papel, va: p.d.va })), q.p, { ...regras(), vfn });
       for (const g of grupos) {
         const id = 'C.' + prox++;
         conta[g.tipo] = (conta[g.tipo] || 0) + 1;
         const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null };
-        const ent = doc.add({ type: 'point', x: q.e.x, y: q.e.y, layer: CAMADA_DADOS }, doc.entities);
+        const ent = doc.add({ type: 'point', x: q.p.x, y: q.p.y, layer: CAMADA_DADOS }, doc.entities);
         gravar(doc, ent.id, d);
         for (const pid of g.pontos) { const pe = doc.entities.get(pid); gravar(doc, pid, { ...dados(pe), circ: id }); }
         n++;
@@ -248,8 +248,8 @@ export function activate(api) {
     const k = metrosPorUnidade(doc.meta.units), out = new Map();
     for (const c of m.circuitos) {
       const q = m.quadros.find((x) => x.d.nome === c.d.quadro && !x.d.copia);
-      const pts = m.pontos.filter((p) => p.d.circ === c.d.id).map((p) => p.e);
-      if (q && pts.length) out.set(c.d.id, Math.round(comprimento(q.e, pts) * k * 10) / 10);
+      const pts = m.pontos.filter((p) => p.d.circ === c.d.id).map((p) => p.p);
+      if (q && pts.length) out.set(c.d.id, Math.round(comprimento(q.p, pts) * k * 10) / 10);
     }
     return out;
   };
@@ -324,7 +324,7 @@ export function activate(api) {
     doc.change('BRCIRCUITO', () => {
       if (tem) { gravar(doc, tem.id, d); return; }
       camadaDados(doc);
-      const at = q?.e || { x: 0, y: 0 };
+      const at = q?.p || { x: 0, y: 0 };
       const ent = doc.add({ type: 'point', x: at.x, y: at.y, layer: CAMADA_DADOS }, doc.entities);
       gravar(doc, ent.id, d);
     });
