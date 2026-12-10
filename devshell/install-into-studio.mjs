@@ -29,11 +29,15 @@ import { fileURLToPath } from 'node:url';
 const BASE = '0.13.0';
 const TAG = 'cadcraft-v' + BASE;
 /** Files of this branch the release does not have. */
-const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
+const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js', 'rightmenu-cad.js', 'hatch-bar.js', 'hatch-restyle.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
+/** Folders this branch adds whole (an add-on): every file in them but the tests, which a packed app does not hold. */
+const NEW_DIRS = ['addons/eletrica-br'];
+const listDir = (rel) => { const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '../app'), out = []; const go = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, n.name); if (n.isDirectory()) { if (n.name !== 'test') go(f); } else out.push(path.relative(app, f).split(path.sep).join('/')); } }; if (fs.existsSync(path.join(app, rel))) go(path.join(app, rel)); return out; };
+NEW.push(...NEW_DIRS.flatMap(listDir));
 /** Every file under app/ that differs from the release (git diff --name-only cadcraft-v0.13.0 -- app), but for the sources a packed app does not hold (.md, .inc). */
 const FILES = [...NEW,
   'view.js', 'walk.js', 'geom.js', 'doc.js', 'cadcraft.js', 'cadui-toolbar.js', 'drawaids-ui.js', 'lwdisplay.js', 'linetypes.js', 'hatch-gradient.js', 'blocks-panel.js',   // the view, colours, lineweights and sheets as AutoCAD shows them
-  'mtext.js', 'mtext-draw.js', 'text-edit.js', 'font.js', 'shx.js', 'shx-text.js', 'shx-cmd.js',   // MTEXT layout, SHX fonts
+  'mtext.js', 'mtext-draw.js', 'text-edit.js', 'mtext-edit.js', 'font.js', 'shx.js', 'shx-text.js', 'shx-cmd.js',   // MTEXT layout, SHX fonts
   'metafile.js', 'ole.js', 'pastepic.js', 'pictures.js', 'cadui-keys-paste.js', 'clipexport.js',   // OLE objects drawn from their metafile, pictures pasted as OLE
   'plot.js', 'dwf.js', 'plot-ui.js',   // plots and the DWF file (plot-ui.js: the DWF made from the dialog was empty, in the release too)
   'dwg-import.js', 'dwg-save.js', 'dxf.js', 'dxf2000.js', 'dxfver.js',
@@ -41,10 +45,13 @@ const FILES = [...NEW,
   'help/help.js', 'help/help.en.c8.js', 'help/help.en.search.js', 'help/help.sr-Cyrl.c8.js', 'help/help.sr-Cyrl.search.js',   // one row of "Not built yet"
   'lang/en.json', 'lang/pt-BR.json', 'lang/pt-PT.json', 'cadcraft.css', 'input-cadcraft.js', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
   'hatch.js',   // a hatch too dense to draw is picked on its pattern's lines (view.js familyDist: hatchFamilies)
+  'hatch-grips.js',   // a grip halfway along each hatch edge (with geom.js's on polyline segments)
+  'access.js',   // the screen reader names those grips 'midpoint'
   'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
   'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js',
   'propsui-grid.js', 'propsui-none.js', 'props.js', 'cadui-corner.js',
-  'plotstyle.js', 'plotstyle-ui.js', 'bundle-cad.js'];   // plot style tables kept on this computer for every drawing (plotstyle-lib.js)   // colour square and Select Color in Properties, MODEL / PAPER in the status bar   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
+  'plotstyle.js', 'plotstyle-ui.js', 'bundle-cad.js',
+  'addons/index.json'];   // the Elétrica BR add-on in the list (its files come from NEW_DIRS)   // plot style tables kept on this computer for every drawing (plotstyle-lib.js)   // colour square and Select Color in Properties, MODEL / PAPER in the status bar   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
 /** What the edition packer leaves out of a packed app (devshell/edition.mjs): sources rendered into the page or compiled already. */
 const NOT_PACKED = /^(ui|settings)\.inc$|\.md$|(^|\/)\.|^addons\/[^/]+\/test(\/|$)/;
 /** Sources that become the page's markup: this script does not change markup, so they must be the release's own. */

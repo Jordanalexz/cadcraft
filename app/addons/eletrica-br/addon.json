@@ -1,0 +1,20 @@
+{
+  "id": "eletrica-br",
+  "name": "Elétrica BR",
+  "version": "0.1.0",
+  "apps": [
+    "cadcraft"
+  ],
+  "api": "1.0",
+  "license": "Apache-2.0",
+  "entry": "./main.js",
+  "default": "off",
+  "permissions": [
+    "commands",
+    "settings",
+    "files"
+  ],
+  "description": "Brazilian 2D electrical design with your own blocks: points and circuits on the plan, load schedule sized by NBR 5410 (breaker, cable, voltage drop, phase balance), Excel workbook, single-line diagram and earthing.",
+  "author": "Extratech",
+  "lang": "./lang/"
+}

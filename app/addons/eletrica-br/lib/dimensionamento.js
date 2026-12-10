@@ -11,6 +11,7 @@
  *
  *   circuito(c, q)            → { va, w, i, dj, secao, iz, k, dist, dv, fases:{R,S,T}, avisos[] }
  *   quadro(circs, q)          → { linhas[], fases, instalada, demandada, reserva, demandaMax, ib, djGeral, balanc, fp, alimentador, avisos[] }
+ *   (cada linha traz `fases` = VA por fase {R,S,T} e `fasesTxt` = as fases marcadas, 'RST')
  *   balancear(circs)          → Map id → 'R'|'S'|'T' para os circuitos monofásicos sem fase fixada, o mais pesado primeiro na fase mais leve
  */
 import { DISJUNTORES, SECOES, IZ, K, TIPOS, ALIMENTACOES, QUADRO_PADRAO, CIRCUITO_PADRAO, secaoTerra } from './tabelas.js';
@@ -83,7 +84,7 @@ export function circuito(c0, q0 = {}) {
   if (dv != null && dv > (q.quedaMax ?? 4) + 1e-9) avisos.push({ cod: 'queda', dv, max: q.quedaMax ?? 4 });   // 6.2.7.2: terminal ≤ 4 %
   const dem = num(c.demanda) ?? 1;
   const demandadas = { R: fases.R * dem, S: fases.S * dem, T: fases.T * dem };
-  return { ...c, va, w: va * (num(c.fp) ?? 0.92), i, dj, djAuto, secao, iz, k: secao != null ? K[secao] ?? null : null, dist, v, dv, fases, demandadas, avisos };
+  return { ...c, fasesTxt: marcadas.join(''), va, w: va * (num(c.fp) ?? 0.92), i, dj, djAuto, secao, iz, k: secao != null ? K[secao] ?? null : null, dist, v, dv, fases, demandadas, avisos };
 }
 
 /**
@@ -127,7 +128,7 @@ export function quadro(circs, q0 = {}) {
 export function alimentadorDe(q0, ib, djGeral) {
   const q = { ...QUADRO_PADRAO, ...q0 };
   const avisos = [];
-  const auto = djGeral != null ? caboPara(djGeral, q.isolAlim) : null;
+  const auto = djGeral != null ? caboPara(djGeral, q.isolAlim, 2.5) : null;   // alimentador é circuito de força: 2,5 mm² no mínimo (Tabela 47)
   const fase = num(q.caboAlim) ?? auto?.secao ?? null;
   const neutro = num(q.caboNeutro) ?? fase;
   const terra = num(q.caboTerra) ?? (fase != null ? secaoTerra(fase) : null);

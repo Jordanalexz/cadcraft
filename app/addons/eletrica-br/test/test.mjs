@@ -67,5 +67,46 @@ ok(longe.avisos.some((a) => a.cod === 'queda') && longe.dv > 4, 'queda acima de 
 const b = balancear([{ id: 'a', va: 5000 }, { id: 'b', va: 4000 }, { id: 'c', va: 3000 }, { id: 'd', va: 2500 }, { id: 'e', alim: '3F+T', fases: 'RST', va: 3000 }]);
 ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') === 'T' && !b.has('e'), 'balancear: o mais pesado na fase mais leve; trifásicos ficam', JSON.stringify([...b]));
 
+
+// ---- os comandos num desenho em memória (BRQUADRO, BRPONTO, BRCIRCUITO, BRDIMENSIONAR)
+{
+  const { setup } = await import('./harness.mjs');
+  const h = await setup({ units: 'meters' });
+  const { doc, eng, type, log, started } = h;
+  const linha = { type: 'line', x1: -0.1, y1: 0, x2: 0.1, y2: 0 };
+  doc.change('teste', () => {
+    for (const name of ['QUADRO NOVO', 'E-PF-MONO', 'iluminação', 'E-ROTA DE CABOS']) doc.defineBlock({ name, base: { x: 0, y: 0 }, entities: [linha] });
+    doc.add({ type: 'insert', block: 'QUADRO NOVO', x: 0, y: 0, sx: 1, sy: 1, rot: 0 }, doc.entities);
+  });
+  const dados = (e) => started.kinds.getData('eletrica-br', e);
+  // BRQUADRO: clica no quadro e aceita o cabeçalho padrão, com 10 m de alimentador
+  await type('BRQUADRO'); eng.click({ x: 0, y: 0 }); await h.settle();
+  await type('', '', '', '', '', '10', '');
+  const qd = doc.all().find((e) => e.type === 'insert' && e.block === 'QUADRO NOVO');
+  ok(dados(qd)?.k === 'qd' && dados(qd).nome === 'QDG' && dados(qd).tensao === 380 && dados(qd).sistema === '3F' && near(dados(qd).reserva, 0.2, 1e-9), 'BRQUADRO grava o cabeçalho no insert do quadro', JSON.stringify(dados(qd)));
+  // BRPONTO: duas tomadas de 1500 VA no C.1 e três luminárias de 100 VA no C.2
+  await type('BRPONTO', 'N', 'T', '1500', 'C.1', '5,0', '10,0', '');
+  await type('BRPONTO', 'N', 'L', '100', 'C.2', '5,5', '10,5', '15,5', '');
+  const pts = doc.all().filter((e) => dados(e)?.k === 'pt');
+  ok(pts.length === 5 && pts.filter((e) => e.block === 'E-PF-MONO').length === 2 && pts.filter((e) => e.block === 'iluminação').length === 3, 'BRPONTO usa os blocos sugeridos pela biblioteca (E-PF-MONO, iluminação)', pts.map((e) => e.block).join());
+  // BRCIRCUITO: aceita tudo (o tipo vem dos pontos)
+  await type('BRCIRCUITO', 'C.1', '', '', '', '', '', '', '', '', '', '');
+  await type('BRCIRCUITO', 'C.2', '', '', '', '', '', '', '', '', '', '');
+  const circs = doc.all().filter((e) => dados(e)?.k === 'circ');
+  ok(circs.length === 2 && circs.every((e) => e.type === 'point' && e.layer === '_BR-DADOS'), 'BRCIRCUITO cria um POINT por circuito na camada _BR-DADOS');
+  const c1 = circs.map(dados).find((d) => d.id === 'C.1'), c2 = circs.map(dados).find((d) => d.id === 'C.2');
+  ok(c1.tipo === 'tomada' && c2.tipo === 'iluminacao' && c1.djMan === null && c1.fases === '', 'o tipo vem dos pontos; disjuntor e fases ficam automáticos', JSON.stringify(c1));
+  // BRDIMENSIONAR: distribui as fases e lista
+  log.length = 0;
+  await type('BRDIMENSIONAR');
+  const d1 = doc.all().map(dados).find((d) => d?.k === 'circ' && d.id === 'C.1');
+  const l1 = log.find((s) => /^\s+C\.1\b/.test(s)) || '';
+  ok(/F\+N\+T R\b/.test(l1) && d1.fases === 'R', 'BRDIMENSIONAR põe o circuito mais pesado na fase R e grava no circuito', d1.fases);
+  ok(/3[.,]000 VA/.test(l1) && /\b20 A\b/.test(l1) && /2[.,]5 mm²/.test(l1), 'a listagem do C.1: 3000 VA, disjuntor 20 A, 2,5 mm²', l1);
+  ok(log.some((s) => /QDG/.test(s)) && !log.some((s) => /\{\w+\}|\[object|undefined|NaN/.test(s)), 'a listagem tem o cabeçalho e nenhum campo sem preencher', log.join('\n'));
+  ok(log.some((s) => /2,5\/2,5\/2,5 mm²/.test(s)), 'alimentador pequeno fica em 2,5 mm² (mínimo de força, Tabela 47)');
+  if (process.argv.includes('--verbose')) console.log(log.join('\n'));
+}
+
 console.log(`eletrica-br: ${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;
