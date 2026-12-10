@@ -75,7 +75,9 @@ export function proximoCircuito(m) {
 
 /**
  * Papéis da biblioteca e os nomes de bloco que os sugerem (os blocos da Extratech primeiro). Um nome é comparado sem acento
- * e sem caixa; o primeiro bloco do desenho que casa com um padrão é a sugestão.
+ * e sem caixa. Só vale um bloco que já aparece no espaço do modelo (direto, ou como cópia *U… de um bloco dinâmico): no DWG
+ * da Extratech o bloco "QUADRO NOVO" é um invólucro 20× maior e fora do ponto base; o quadro desenhado na planta é o
+ * E-QUADRO dinâmico. A sugestão é um MODELO: um insert de exemplo, copiado (bloco, escala, camada, cor) em cada ponto novo.
  */
 export const PAPEIS = {
   luminaria: [/^ilumina[cç][aã]o$/, /lumin/, /ilum/, /lamp/],
@@ -93,22 +95,54 @@ export const PAPEIS = {
 };
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-/** Sugestão de bloco para cada papel, a partir dos nomes de bloco do desenho (os anônimos *U… e *D… ficam de fora). */
-export function sugerirBiblioteca(nomes) {
-  const lista = [...nomes].filter((n) => n && !/^\*/.test(n));
+/** O nome "de verdade" do bloco de um insert: o do bloco dinâmico, para uma cópia *U…; o próprio nome nos outros. */
+export const nomeDe = (blocks, nome) => blocks?.get?.(nome)?.dyn?.of || nome;
+
+/** Os inserts do espaço do modelo por nome de bloco (as cópias *U… contam no bloco dinâmico delas). */
+export function usosNoModelo(entidades, blocks) {
+  const out = new Map();
+  for (const e of entidades) {
+    if (!e || e.type !== 'insert') continue;
+    const n = nomeDe(blocks, e.block);
+    if (!out.has(n)) out.set(n, []);
+    out.get(n).push(e);
+  }
+  return out;
+}
+
+/** O modelo a copiar de um insert: o bloco (a cópia *U… inclusive), escala, giro, camada e cor. */
+export function modeloDe(e, blocks) {
+  return { bloco: e.block, nome: nomeDe(blocks, e.block), sx: e.sx ?? 1, sy: e.sy ?? 1, sz: e.sz ?? undefined, rot: e.rot || 0, layer: e.layer, color: e.color ?? null, ...(e.attrs ? { attrs: { ...e.attrs } } : {}) };
+}
+
+/** O exemplo mais comum (mesmo bloco e escala) entre os inserts de um bloco. */
+function exemplo(lista) {
+  const conta = new Map();
+  for (const e of lista) { const k = e.block + '|' + (e.sx ?? 1).toFixed(6); conta.set(k, [...(conta.get(k) || []), e]); }
+  return [...conta.values()].sort((a, b) => b.length - a.length)[0][0];
+}
+
+/** Sugestão de modelo para cada papel: o bloco usado na planta cujo nome casa com o papel. → { papel: modelo } */
+export function sugerirBiblioteca(entidades, blocks) {
+  const usos = usosNoModelo(entidades, blocks);
+  const nomes = [...usos.keys()].filter((n) => n && !/^\*/.test(n));
   const out = {};
   for (const [papel, pads] of Object.entries(PAPEIS)) {
     for (const p of pads) {
       const re = new RegExp(p.source.normalize('NFD').replace(/[̀-ͯ]/g, ''), p.flags);
-      const hit = lista.find((n) => re.test(semAcento(n)));
-      if (hit) { out[papel] = hit; break; }
+      const hit = nomes.find((n) => re.test(semAcento(n)));
+      if (hit) { out[papel] = modeloDe(exemplo(usos.get(hit)), blocks); break; }
     }
   }
   return out;
 }
 
-/** A escala usual de um bloco no desenho: a do primeiro insert dele que houver (1 quando não há). */
-export function escalaDe(entidades, bloco) {
-  for (const e of entidades) if (e.type === 'insert' && e.block === bloco) return { sx: e.sx || 1, sy: e.sy || 1 };
-  return { sx: 1, sy: 1 };
+/** Um insert novo copiado do modelo, em p, com um giro a mais. */
+export function insertDoModelo(m, p, giro = 0) {
+  const e = { type: 'insert', block: m.bloco, x: p.x, y: p.y, sx: m.sx, sy: m.sy, rot: (m.rot || 0) + giro };
+  if (m.sz !== undefined) e.sz = m.sz;
+  if (m.layer) e.layer = m.layer;
+  if (m.color !== null && m.color !== undefined) e.color = m.color;
+  if (m.attrs) e.attrs = { ...m.attrs };
+  return e;
 }

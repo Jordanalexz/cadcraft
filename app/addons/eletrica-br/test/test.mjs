@@ -95,20 +95,34 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   const { doc, eng, type, log, started } = h;
   const linha = { type: 'line', x1: -0.1, y1: 0, x2: 0.1, y2: 0 };
   doc.change('teste', () => {
-    for (const name of ['QUADRO NOVO', 'E-PF-MONO', 'iluminação', 'E-ROTA DE CABOS']) doc.defineBlock({ name, base: { x: 0, y: 0 }, entities: [linha] });
+    // como no DWG da Extratech: "QUADRO NOVO" e "iluminação" são invólucros sem uso na planta; o quadro desenhado é o E-QUADRO
+    // dinâmico (cópia *U64 a 0,7), a tomada é a E-PF-MONO a 0,8; a luminária da planta (LUM-X) não tem nome reconhecível
+    for (const name of ['E-QUADRO', 'E-PF-MONO', 'E-ROTA DE CABOS', 'LUM-X', 'oct']) doc.defineBlock({ name, base: { x: 0, y: 0 }, entities: [linha] });
+    doc.defineBlock({ name: '*U64', base: { x: 0, y: 0 }, entities: [linha], dyn: { of: 'E-QUADRO' } });
+    doc.defineBlock({ name: 'QUADRO NOVO', base: { x: 0, y: 0 }, entities: [{ type: 'insert', block: 'E-QUADRO', x: 20, y: -4, sx: 20, sy: 20, rot: 0 }] });
+    doc.defineBlock({ name: 'iluminação', base: { x: 0, y: 0 }, entities: [{ type: 'insert', block: 'oct', x: 481, y: 97, sx: 1, sy: 1, rot: 0 }] });
+    doc.add({ type: 'insert', block: '*U64', x: 100, y: 0, sx: 0.7, sy: 0.7, rot: 0, layer: 'ELE' }, doc.entities);
+    doc.add({ type: 'insert', block: 'E-PF-MONO', x: 100, y: 10, sx: 0.8, sy: 0.8, rot: 0, layer: 'ELE' }, doc.entities);
+    doc.add({ type: 'insert', block: 'LUM-X', x: 200, y: 200, sx: 1.25, sy: 1.25, rot: 0, layer: 'ILUM' }, doc.entities);
   });
+  {
+    const { sugerirBiblioteca } = await import('../lib/modelo.js');
+    const sug = sugerirBiblioteca(doc.entities.values(), doc.blocks);
+    ok(sug.quadro?.bloco === '*U64' && sug.quadro.nome === 'E-QUADRO' && sug.quadro.sx === 0.7 && sug.tomada?.bloco === 'E-PF-MONO' && sug.tomada.sx === 0.8 && !sug.luminaria, 'sugestão: o quadro é o E-QUADRO usado na planta (não o invólucro QUADRO NOVO); tomada E-PF-MONO a 0,8; luminária sem nome reconhecível fica sem modelo', JSON.stringify(sug));
+  }
   const dados = (e) => started.kinds.getData('eletrica-br', e);
   const de = (k) => doc.all().filter((e) => dados(e)?.k === k);
   // BRQUADRO: insere o QUADRO NOVO na origem, nome padrão QDG
   await type('BRQUADRO', '0,0', '');
   const qd = de('qd');
-  ok(qd.length === 1 && qd[0].block === 'QUADRO NOVO' && dados(qd[0]).nome === 'QDG' && dados(qd[0]).tensao === 380, 'BRQUADRO insere o bloco do quadro onde clica, já com o cabeçalho padrão', JSON.stringify(qd.map(dados)));
+  ok(qd.length === 1 && qd[0].block === '*U64' && qd[0].sx === 0.7 && qd[0].layer === 'ELE' && qd[0].x === 0 && qd[0].y === 0 && dados(qd[0]).nome === 'QDG' && dados(qd[0]).tensao === 380, 'BRQUADRO insere uma cópia do quadro da planta (*U64, 0,7, camada ELE) onde clica, com o cabeçalho padrão', JSON.stringify(qd.map(dados)));
   // pontos sem circuito: duas tomadas de 1500 VA e três luminárias de 100 VA; um ar-condicionado de 5000 VA
   await type('BRTOMADA', 'P', '1500', '5,0', '10,0', '');
-  await type('BRLUZ', '5,5', '10,5', '15,5', '');
+  await type('BRLUZ'); eng.click({ x: 200, y: 200 }); await h.settle();   // sem modelo de luminária: clica num exemplo
+  await type('5,5', '10,5', '15,5', '');
   await type('BRFORCA', 'P', '5000', '20,0', '');
   const pts = de('pt');
-  ok(pts.length === 6 && pts.every((e) => dados(e).circ === '') && pts.filter((e) => e.block === 'E-PF-MONO').length === 3 && pts.filter((e) => e.block === 'iluminação').length === 3, 'os pontos entram sem circuito, com os blocos da biblioteca', pts.map((e) => e.block + ':' + dados(e).va).join());
+  ok(pts.length === 6 && pts.every((e) => dados(e).circ === '') && pts.filter((e) => e.block === 'E-PF-MONO').length === 3 && pts.filter((e) => e.block === 'LUM-X' && e.sx === 1.25 && e.layer === 'ILUM').length === 3 && pts.filter((e) => e.block === 'E-PF-MONO').every((e) => e.sx === 0.8), 'os pontos entram sem circuito, com os blocos da biblioteca', pts.map((e) => e.block + ':' + dados(e).va).join());
   // BRDIMENSIONAR monta os circuitos, mede e dimensiona
   log.length = 0;
   await type('BRDIMENSIONAR');
@@ -131,7 +145,7 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   const cs2 = de('circ').map(dados);
   ok(cs2.some((d) => d.desc === 'TOMADAS BAR') && de('pt').every((e) => dados(e).circ) && cs2.length === 3, 'Refazer mantém o circuito editado e refaz os automáticos com o ponto novo', JSON.stringify(cs2.map((d) => [d.id, d.desc, d.auto])));
   // BRMOVER
-  const luz = de('pt').filter((e) => e.block === 'iluminação');
+  const luz = de('pt').filter((e) => e.block === 'LUM-X');
   h.host.selection = new Set([luz[0].id]);   // selecionado antes do comando
   await type('BRMOVER', 'C.99');
   ok(dados(doc.get(luz[0].id)).circ === 'C.99' && log.some((s) => /C\.99.*BRCIRCUITO/.test(s)), 'BRMOVER passa o ponto para outro circuito', dados(doc.get(luz[0].id)).circ);
