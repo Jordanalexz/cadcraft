@@ -17,6 +17,8 @@
  *   BRROTA (BRR)         desenha de novo as rotas de todos os circuitos
  *   BRUNIFILAR (BRU)     monta o unifilar na prancha DUG: um CIRCUITO (estado DJ) por circuito, os de DR atrás do DR (DR_H),
  *                        o disjuntor geral, a tensão do E-TXT QD e o "Imin" do barramento (lib/unifilar.js)
+ *   BRFRENTE (BRVF)      a vista frontal do quadro (montagem): caixa, trilhos, disjuntores, DPS, IDR e barras N/PE, num bloco leve
+ *                        onde clicar; de novo, só redesenha o bloco (lib/frente.js)
  *   BRCIRCUITO (BRC)     detalha um circuito: descrição, tipo, alimentação, fases, isolação, DR, valores manuais; um circuito
  *                        editado deixa de ser automático (Refazer não mexe nele)
  *   BRBIBLIOTECA (BRB)   o modelo de cada papel: um insert já desenhado na planta (bloco, escala, camada), sugerido pelos
@@ -25,6 +27,7 @@
  */
 import { setT, t } from './lib/text.js';
 import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, modeloDe, insertDoModelo, ordem, nomeDe, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
+import { montar as montarFrente } from './lib/frente.js';
 import { posicoes, attrsCircuito, textoBarramento, textoTensao, passoDe, polosDe } from './lib/unifilar.js';
 import { quadro as calcQuadro, balancear } from './lib/dimensionamento.js';
 import { agrupar, comprimento, metrosPorUnidade, REGRAS_PADRAO } from './lib/auto.js';
@@ -430,6 +433,33 @@ export function activate(api) {
     });
     if (semDR) c.print(t('aviso.unif.dr', { n: semDR }));
     c.print(t('done.unif', { n: res.linhas.length, nome: q.d.nome, folha: L.name, dj: res.djGeral ?? '—' }));
+  });
+
+  // ---- a vista frontal do quadro (lib/frente.js): um bloco leve "BR-FRENTE <quadro>", complemento do unifilar
+
+  cmd('BRFRENTE', ['BRVF'], async (c) => {
+    const doc = c.doc;
+    const r = await calcular(c);
+    if (!r) return;
+    const { q, res } = r;
+    const nomeBloco = 'BR-FRENTE ' + String(q.d.nome || 'QDG').replace(/[<>/\\":;?*|,=`]/g, '-');
+    const { entities } = montarFrente(res, q.d, { max: regras().modulos || 24 });
+    let ja = null;
+    for (const e of doc.everyEntity()) if (e.type === 'insert' && e.block === nomeBloco) { ja = e; break; }
+    if (ja) {
+      doc.change('BRFRENTE', () => doc.defineBlock({ name: nomeBloco, base: { x: 0, y: 0 }, entities }));
+      c.print(t('done.frente.atual', { nome: q.d.nome }));
+      return;
+    }
+    const p = await c.point(t('ask.frente.onde'), { none: true });
+    if (!p || p.option) return;
+    const s = doc.space === doc.model ? 3 * 0.001 / metrosPorUnidade(doc.meta.units) : 1;   // na prancha, mm; na planta, tamanho real
+    doc.change('BRFRENTE', () => {
+      doc.defineBlock({ name: nomeBloco, base: { x: 0, y: 0 }, entities });
+      const ent = doc.add({ type: 'insert', block: nomeBloco, x: p.x, y: p.y, sx: s, sy: s, rot: 0 }, doc.entities);
+      gravar(doc, ent.id, { k: 'ger', parte: 'frente', quadro: q.d.nome });
+    });
+    c.print(t('done.frente', { nome: q.d.nome }));
   });
 
   cmd('BRROTA', ['BRR'], async (c) => {
