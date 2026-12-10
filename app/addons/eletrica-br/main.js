@@ -12,6 +12,9 @@
  *                        lança pontos com o bloco da biblioteca e a potência (VA); Selecionar marca blocos que já estão na planta
  *   BRDIMENSIONAR (BRD)  monta os circuitos dos pontos soltos (auto.js: iluminação e tomadas separadas, > 10 A sozinho, até 20 A
  *                        por circuito, os pontos mais próximos juntos), mede o comprimento, distribui as fases e lista o quadro
+ *                        e desenha a planta: uma rota tracejada por circuito (do quadro pelos pontos; é nela que o comprimento
+ *                        é medido) e o rótulo E-ROTA DE CABOS "C.x #bitola" em cada ponto
+ *   BRROTA (BRR)         desenha de novo as rotas de todos os circuitos
  *   BRCIRCUITO (BRC)     detalha um circuito: descrição, tipo, alimentação, fases, isolação, DR, valores manuais; um circuito
  *                        editado deixa de ser automático (Refazer não mexe nele)
  *   BRBIBLIOTECA (BRB)   o modelo de cada papel: um insert já desenhado na planta (bloco, escala, camada), sugerido pelos
@@ -23,6 +26,9 @@ import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBibliotec
 import { quadro as calcQuadro, balancear } from './lib/dimensionamento.js';
 import { agrupar, comprimento, metrosPorUnidade, REGRAS_PADRAO } from './lib/auto.js';
 import { QUADRO_PADRAO, CIRCUITO_PADRAO } from './lib/tabelas.js';
+import { cadeia, saidaDoQuadro, rota, comprimentoDe, estiloRota, bitolaTxt, lugarDoRotulo, ESTADO_ROTULO } from './lib/desenho.js';
+import { setVisibility } from '../../dyn-blocks.js';
+import { entityBounds } from '../../geom.js';
 
 const VA_PADRAO = { luminaria: 100, tomada: 200, forca: 1000 };
 const TIPO_DO_PAPEL = { luminaria: 'iluminacao', tomada: 'tomada', forca: 'forca' };
@@ -243,15 +249,69 @@ export function activate(api) {
     return n;
   };
 
-  /** O comprimento (m) de cada circuito, medido do quadro pelos pontos, em ângulo reto. */
+  /** O comprimento (m) de cada circuito: medido na rota desenhada; sem rota, do quadro pelos pontos, em ângulo reto. */
   const distancias = (doc, m) => {
     const k = metrosPorUnidade(doc.meta.units), out = new Map();
+    for (const g of m.gerados) if (g.d.parte === 'rota' && g.d.circ) out.set(g.d.circ, Math.round(comprimentoDe(g.e) * k * 10) / 10);
     for (const c of m.circuitos) {
+      if (out.has(c.d.id)) continue;
       const q = m.quadros.find((x) => x.d.nome === c.d.quadro && !x.d.copia);
       const pts = m.pontos.filter((p) => p.d.circ === c.d.id).map((p) => p.p);
       if (q && pts.length) out.set(c.d.id, Math.round(comprimento(q.p, pts) * k * 10) / 10);
     }
     return out;
+  };
+
+  // ---- o desenho dos circuitos: rotas e rótulos (lib/desenho.js), marcados { k:'ger', parte, circ }
+
+  /**
+   * Uma rota por circuito, do quadro pelos pontos. A rota que já existe fica (pode ter sido ajeitada à mão) enquanto o
+   * circuito tiver os mesmos pontos; com pontos novos ou tirados, é refeita. `todas` refaz todas. → quantas desenhou.
+   */
+  const desenharRotas = (doc, todas = false) => {
+    const m = projeto(doc), estilo = estiloRota(doc.entities.values());
+    const rotas = new Map(m.gerados.filter((g) => g.d.parte === 'rota').map((g) => [g.d.circ, g]));
+    let n = 0;
+    for (const c of m.circuitos) {
+      const pts = m.pontos.filter((p) => p.d.circ === c.d.id);
+      const q = m.quadros.find((x) => x.d.nome === c.d.quadro && !x.d.copia);
+      const chave = pts.map((p) => p.id).sort((a, b) => a - b).join(',');
+      const tem = rotas.get(c.d.id);
+      rotas.delete(c.d.id);
+      if (tem && !todas && tem.d.pts === chave && q) continue;
+      if (tem) doc.remove(tem.id, doc.entities);
+      if (!q || !pts.length) continue;
+      const ordem = cadeia(q.p, pts.map((p) => p.p));
+      const ini = saidaDoQuadro(entityBounds(q.e, doc.blocks), q.p, ordem[0]);
+      const e = rota([ini, ...ordem], estilo);
+      if (!e) continue;
+      if (e.layer && !doc.layers.has(e.layer)) doc.addLayer({ name: e.layer, color: 6 });
+      const ent = doc.add(e, doc.entities);
+      gravar(doc, ent.id, { k: 'ger', parte: 'rota', circ: c.d.id, pts: chave });
+      n++;
+    }
+    for (const g of rotas.values()) doc.remove(g.id, doc.entities);   // rotas de circuitos que não existem mais
+    return n;
+  };
+
+  /** Os rótulos E-ROTA DE CABOS de todos os pontos (refeitos a cada cálculo). secoes: Map circuito → seção (mm²). */
+  const desenharRotulos = (doc, secoes, alims) => {
+    const m = projeto(doc);
+    for (const g of m.gerados) if (g.d.parte === 'rotulo') doc.remove(g.id, doc.entities);
+    const mod = biblioteca(doc).rotulo;
+    if (!mod) return -1;
+    let n = 0;
+    for (const p of m.pontos) {
+      if (!p.d.circ || !m.circuitos.some((x) => x.d.id === p.d.circ)) continue;
+      const e = insertDoModelo(mod, lugarDoRotulo(p.p, mod), 0, doc.blocks);
+      e.attrs = { ...(e.attrs || {}), CIRCUITO2: p.d.circ, BITOLA: bitolaTxt(secoes.get(p.d.circ)) };
+      const ent = doc.add(e, doc.entities);
+      gravar(doc, ent.id, { k: 'ger', parte: 'rotulo', circ: p.d.circ });
+      const est = ESTADO_ROTULO[alims.get(p.d.circ)];
+      if (est) { try { setVisibility(doc, ent.id, est, doc.entities); } catch { /* bloco sem esse estado: fica como está */ } }
+      n++;
+    }
+    return n;
   };
 
   cmd('BRDIMENSIONAR', ['BRD'], async (c) => {
@@ -263,7 +323,11 @@ export function activate(api) {
     let novos = 0;
     doc.change('BRDIMENSIONAR', () => { novos = montarCircuitos(doc, refazer); });
     if (novos) c.print(t('done.circuitos', { n: novos }));
+    let nr = 0;
+    doc.change('BRDIMENSIONAR', () => { nr = desenharRotas(doc, refazer); });
+    if (nr) c.print(t('done.rotas', { n: nr }));
     let m = projeto(doc);
+    const secoes = new Map(), alims = new Map();
     for (const q of m.quadros.filter((x) => !x.d.copia)) {
       let circs = circuitosDoQuadro(m, q.d.nome, distancias(doc, m));
       if (!circs.length) { c.print(t('aviso.sem.circ', { nome: q.d.nome })); continue; }
@@ -273,10 +337,22 @@ export function activate(api) {
         m = projeto(doc);
         circs = circuitosDoQuadro(m, q.d.nome, distancias(doc, m));
       }
-      listar(c, calcQuadro(circs, q.d));
+      const res = calcQuadro(circs, q.d);
+      for (const l of res.linhas) { secoes.set(l.id, l.secao); alims.set(l.id, l.alim); }
+      listar(c, res);
     }
+    let nl = 0;
+    doc.change('BRDIMENSIONAR', () => { nl = desenharRotulos(doc, secoes, alims); });
+    c.print(nl < 0 ? t('aviso.sem.rotulo') : t('done.rotulos', { n: nl }));
     const soltos = pontosSoltos(projeto(doc));
     if (soltos.length) c.print(t('aviso.soltos', { n: soltos.length }));
+  });
+
+  cmd('BRROTA', ['BRR'], async (c) => {
+    const doc = c.doc;
+    let n = 0;
+    doc.change('BRROTA', () => { n = desenharRotas(doc, true); });
+    c.print(t('done.rotas', { n }));
   });
 
   const listar = (c, r) => {

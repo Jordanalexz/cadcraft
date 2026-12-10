@@ -109,5 +109,9 @@
   "ask.modelo.nome": "Nome do bloco",
   "err.modelo.insert": "Isso não é um bloco (insert).",
   "done.modelo": "Modelo de {papel}: {nome}, escala {esc} (bloco, escala e camada copiados).",
-  "aviso.sem.modelo": "Ainda não há modelo de {papel} neste desenho."
+  "aviso.sem.modelo": "Ainda não há modelo de {papel} neste desenho.",
+  "done.rotas": "{n} rota(s) desenhada(s) a partir do quadro.",
+  "done.rotulos": "{n} rótulo(s) C.x #bitola nos pontos.",
+  "aviso.sem.rotulo": "Sem bloco de rótulo (E-ROTA DE CABOS) na biblioteca: os pontos ficaram sem rótulo. Escolha um em BRBIBLIOTECA.",
+  "cmd.brrota.help": "Desenha de novo a rota de todos os circuitos, do quadro pelos pontos (uma rota ajeitada à mão é refeita)."
 }

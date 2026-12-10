@@ -104,6 +104,9 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
     doc.add({ type: 'insert', block: '*U64', x: 100, y: 0, sx: 0.7, sy: 0.7, rot: 0, layer: 'ELE' }, doc.entities);
     doc.add({ type: 'insert', block: 'E-PF-MONO', x: 100, y: 10, sx: 0.8, sy: 0.8, rot: 0, layer: 'ELE' }, doc.entities);
     doc.add({ type: 'insert', block: 'LUM-X', x: 200, y: 200, sx: 1.25, sy: 1.25, rot: 0, layer: 'ILUM' }, doc.entities);
+    // o rótulo, espelhado como no Piracanjuba, com os atributos do bloco da Extratech
+    doc.defineBlock({ name: 'E-ROTA DE CABOS', base: { x: 0, y: 0 }, entities: [linha], attdefs: ['CIRCUITO1', 'CIRCUITO2', 'BITOLA', 'DIAMETRO'].map((tag, i) => ({ type: 'attdef', tag, prompt: tag, s: '', x: 0.375, y: 0.4 - i * 0.2, h: 0.1 })) });
+    doc.add({ type: 'insert', block: 'E-ROTA DE CABOS', x: 300, y: 300, sx: -0.864, sy: 0.864, rot: 0, layer: '0', attrs: { CIRCUITO1: '', CIRCUITO2: 'C.1', BITOLA: '#4,0mm²', DIAMETRO: '' } }, doc.entities);
   });
   {
     const { sugerirBiblioteca } = await import('../lib/modelo.js');
@@ -144,7 +147,18 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   ok(de('pt').every((e) => dados(e).circ), 'todos os pontos ganharam circuito');
   const ac = cs.find((d) => d.tipo === 'forca');
   const lac = log.find((s) => s.includes(' ' + ac.id + ' ')) || '';
-  ok(/5\.000 VA/.test(lac) && /\b25 A\b/.test(lac) && / 4 mm²/.test(lac) && /20,0 m/.test(lac), 'o ar-condicionado: 5000 VA, 25 A, 4 mm² (como o C.1 do Piracanjuba), 20 m medidos do quadro', lac);
+  const mdist = /(\d+,\d) m/.exec(lac);
+  ok(/5\.000 VA/.test(lac) && /\b25 A\b/.test(lac) && / 4 mm²/.test(lac) && mdist && +mdist[1].replace(',', '.') >= 20 && +mdist[1].replace(',', '.') < 22, 'o ar-condicionado: 5000 VA, 25 A, 4 mm² (como o C.1 do Piracanjuba), ~20 m medidos na rota desenhada', lac);
+  // a planta desenhada: uma rota por circuito e um rótulo por ponto
+  const ger = (parte) => doc.all().filter((e) => dados(e)?.k === 'ger' && dados(e).parte === parte);
+  const rotas1 = ger('rota'), rotulos1 = ger('rotulo');
+  ok(rotas1.length === 3 && rotas1.every((e) => e.type === 'spline' && e.lt === 'DASHED' && e.layer === '_ELE-ROTA CABOS') && new Set(rotas1.map((e) => dados(e).circ)).size === 3, 'uma rota tracejada (spline) por circuito', JSON.stringify(rotas1.map((e) => [e.type, e.layer, e.lt, dados(e).circ])));
+  const r0 = rotas1.find((e) => dados(e).circ === ac.id);
+  ok(r0 && Math.hypot(r0.fit[0].x, r0.fit[0].y) < 0.2 && Math.hypot(r0.fit.at(-1).x - 20, r0.fit.at(-1).y) < 1e-6, 'a rota sai da borda do quadro e chega no ponto', JSON.stringify([r0?.fit[0], r0?.fit.at(-1)]));
+  ok(rotulos1.length === 6 && rotulos1.every((e) => e.block === 'E-ROTA DE CABOS' && e.sx === -0.864) && rotulos1.every((e) => cs.some((d) => d.id === e.attrs.CIRCUITO2)), 'um rótulo E-ROTA DE CABOS (espelhado, como no modelo) por ponto, com o circuito', JSON.stringify(rotulos1.map((e) => e.attrs)));
+  ok(rotulos1.some((e) => e.attrs.CIRCUITO2 === ac.id && e.attrs.BITOLA === '#4,0mm²') && rotulos1.filter((e) => e.attrs.BITOLA === '#2,5mm²').length === 5, 'BITOLA como no Piracanjuba: #4,0mm² e #2,5mm²', JSON.stringify(rotulos1.map((e) => e.attrs.BITOLA)));
+  await type('BRDIMENSIONAR', 'C');
+  ok(ger('rota').map((e) => e.id).sort().join() === rotas1.map((e) => e.id).sort().join() && ger('rotulo').length === 6, 'calcular de novo sem mudar pontos mantém as rotas (podem ter sido ajeitadas à mão) e refaz os rótulos');
   ok(!log.some((s) => /\{\w+\}|\[object|undefined|NaN/.test(s)), 'a listagem não tem campo sem preencher', log.join('\n'));
   // BRCIRCUITO: clica num ponto, muda a descrição e fixa o disjuntor
   const t1 = de('pt').find((e) => e.block === 'E-PF-MONO' && dados(e).va === 1500);
@@ -157,6 +171,9 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   await type('BRDIMENSIONAR', 'R');
   const cs2 = de('circ').map(dados);
   ok(cs2.some((d) => d.desc === 'TOMADAS BAR') && de('pt').every((e) => dados(e).circ) && cs2.length === 3, 'Refazer mantém o circuito editado e refaz os automáticos com o ponto novo', JSON.stringify(cs2.map((d) => [d.id, d.desc, d.auto])));
+  ok(ger('rota').length === 3 && ger('rotulo').length === 7 && new Set(ger('rota').map((e) => dados(e).circ)).size === 3, 'depois de Refazer: 3 rotas e 7 rótulos, sem sobras', ger('rota').length + ' / ' + ger('rotulo').length);
+  await type('BRROTA');
+  ok(ger('rota').length === 3, 'BRROTA refaz as rotas sem duplicar');
   // BRMOVER
   const luz = de('pt').filter((e) => e.block === 'LUM-X');
   h.host.selection = new Set([luz[0].id]);   // selecionado antes do comando
