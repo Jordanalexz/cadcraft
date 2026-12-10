@@ -113,5 +113,11 @@
   "done.rotas": "{n} route(s) drawn from the panel.",
   "done.rotulos": "{n} C.x #size label(s) on the points.",
   "aviso.sem.rotulo": "No label block (E-ROTA DE CABOS) in the library: the points have no labels. Pick one in BRBIBLIOTECA.",
-  "cmd.brrota.help": "Draws every circuit's route again, from the panel through its points (a route tidied by hand is redrawn)."
+  "cmd.brrota.help": "Draws every circuit's route again, from the panel through its points (a route tidied by hand is redrawn).",
+  "ask.qual.quadro": "Which panel? ({lista})",
+  "err.sem.dug": "No single-line sheet found: a DUG layout, or a layout with the main breaker (CIRCUITO block in the DJ_H state). Start from the Extratech template DWG.",
+  "err.unif.modelo": "The sheet has no CIRCUITO block in the DJ state to copy for the circuits.",
+  "aviso.unif.dr": "{n} RCD(s) not drawn: the sheet has no CIRCUITO in the DR_H state to copy.",
+  "done.unif": "Single-line diagram of {nome} built on sheet {folha}: {n} circuit(s), main breaker {dj} A.",
+  "cmd.brunifilar.help": "Builds the panel's single-line diagram on the DUG sheet, with the sheet's own blocks."
 }

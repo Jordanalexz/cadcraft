@@ -15,6 +15,8 @@
  *                        e desenha a planta: uma rota tracejada por circuito (do quadro pelos pontos; é nela que o comprimento
  *                        é medido) e o rótulo E-ROTA DE CABOS "C.x #bitola" em cada ponto
  *   BRROTA (BRR)         desenha de novo as rotas de todos os circuitos
+ *   BRUNIFILAR (BRU)     monta o unifilar na prancha DUG: um CIRCUITO (estado DJ) por circuito, os de DR atrás do DR (DR_H),
+ *                        o disjuntor geral, a tensão do E-TXT QD e o "Imin" do barramento (lib/unifilar.js)
  *   BRCIRCUITO (BRC)     detalha um circuito: descrição, tipo, alimentação, fases, isolação, DR, valores manuais; um circuito
  *                        editado deixa de ser automático (Refazer não mexe nele)
  *   BRBIBLIOTECA (BRB)   o modelo de cada papel: um insert já desenhado na planta (bloco, escala, camada), sugerido pelos
@@ -22,7 +24,8 @@
  *   BRREGRAS             corrente máxima por circuito e o limite do circuito exclusivo
  */
 import { setT, t } from './lib/text.js';
-import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, modeloDe, insertDoModelo, ordem, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
+import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, modeloDe, insertDoModelo, ordem, nomeDe, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
+import { posicoes, attrsCircuito, textoBarramento, textoTensao, passoDe, polosDe } from './lib/unifilar.js';
 import { quadro as calcQuadro, balancear } from './lib/dimensionamento.js';
 import { agrupar, comprimento, metrosPorUnidade, REGRAS_PADRAO } from './lib/auto.js';
 import { QUADRO_PADRAO, CIRCUITO_PADRAO } from './lib/tabelas.js';
@@ -40,7 +43,8 @@ export function activate(api) {
   const yes = (r) => (r?.option ?? r);
   const cmd = (name, aliases, fn) => api.commands.add(name, aliases.filter((a) => !api.commands.has(a)), fn, { help: () => t('cmd.' + name.toLowerCase() + '.help') });
   const dados = (e) => { try { return e && e.xd ? api.data.get(e) : null; } catch { return null; } };
-  const gravar = (doc, id, d) => { const e = doc.entities.get(id); if (e) doc.update(id, api.data.set(e, d), doc.entities); };
+  const gravarEm = (doc, map, id, d) => { const e = map.get(id); if (e) doc.update(id, api.data.set(e, d), map); };
+  const gravar = (doc, id, d) => gravarEm(doc, doc.entities, id, d);
   const projeto = (doc) => ler(doc.entities.values(), dados, doc.blocks);
   const ultimo = { circ: '', papel: 'tomada', va: { ...VA_PADRAO } };
   const regras = () => ({ ...REGRAS_PADRAO, ...(api.storage.get('regras') || {}) });
@@ -239,7 +243,7 @@ export function activate(api) {
       for (const g of grupos) {
         const id = 'C.' + prox++;
         conta[g.tipo] = (conta[g.tipo] || 0) + 1;
-        const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null };
+        const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null, dr: g.tipo === 'tomada' ? 'DR1' : null };
         const ent = doc.add({ type: 'point', x: q.p.x, y: q.p.y, layer: CAMADA_DADOS }, doc.entities);
         gravar(doc, ent.id, d);
         for (const pid of g.pontos) { const pe = doc.entities.get(pid); gravar(doc, pid, { ...dados(pe), circ: id }); }
@@ -346,6 +350,86 @@ export function activate(api) {
     c.print(nl < 0 ? t('aviso.sem.rotulo') : t('done.rotulos', { n: nl }));
     const soltos = pontosSoltos(projeto(doc));
     if (soltos.length) c.print(t('aviso.soltos', { n: soltos.length }));
+  });
+
+  // ---- o unifilar na prancha DUG (lib/unifilar.js): troca a fileira de circuitos e preenche geral, tensão e barramento
+
+  /** A folha do unifilar: o layout DUG, ou o que tiver o disjuntor geral (CIRCUITO no estado DJ_H). */
+  const folhaUnifilar = (doc) => {
+    const geral = (e) => e?.type === 'insert' && nomeDe(doc.blocks, e.block) === 'CIRCUITO' && e.dyn?.state === 'DJ_H';
+    return doc.layouts.find((l) => /^dug$/i.test(l.name)) || doc.layouts.find((l) => [...l.entities.values()].some(geral)) || null;
+  };
+  const copiaDe = (e) => { const { id, key, ...resto } = e; return JSON.parse(JSON.stringify(resto)); };   // eslint-disable-line no-unused-vars
+
+  /** O quadro a desenhar: o único, ou o que o usuário digitar. */
+  const escolherQuadro = async (c, m) => {
+    const qs = m.quadros.filter((x) => !x.d.copia);
+    if (qs.length < 2) return qs[0] || null;
+    const nome = await str(c, 'ask.qual.quadro', { lista: qs.map((x) => x.d.nome).join(', ') }, qs[0].d.nome);
+    return qs.find((x) => String(x.d.nome).toUpperCase() === nome.toUpperCase()) || qs[0];
+  };
+
+  /** O quadro calculado como no BRD. → { q, res } ou null (com a mensagem já impressa) */
+  const calcular = async (c) => {
+    const doc = c.doc, m = projeto(doc);
+    const q = await escolherQuadro(c, m);
+    if (!q) { c.print(t('err.sem.quadro')); return null; }
+    const circs = circuitosDoQuadro(m, q.d.nome, distancias(doc, m));
+    if (!circs.length) { c.print(t('aviso.sem.circ', { nome: q.d.nome })); return null; }
+    return { q, res: calcQuadro(circs, q.d) };
+  };
+
+  cmd('BRUNIFILAR', ['BRU'], async (c) => {
+    const doc = c.doc;
+    const L = folhaUnifilar(doc);
+    if (!L) { c.print(t('err.sem.dug')); return; }
+    const r = await calcular(c);
+    if (!r) return;
+    const { q, res } = r, map = L.entities;
+    const circ = [...map.values()].filter((e) => e.type === 'insert' && nomeDe(doc.blocks, e.block) === 'CIRCUITO');
+    const est = (s) => circ.filter((e) => e.dyn?.state === s);
+    const fileira = [...est('DJ'), ...est('DR_H')];
+    const modDJ = est('DJ').find((e) => dados(e)?.k !== 'ger') || est('DJ')[0], modDR = est('DR_H').find((e) => dados(e)?.k !== 'ger') || est('DR_H')[0];
+    if (!modDJ) { c.print(t('err.unif.modelo')); return; }
+    const g0 = fileira.map((e) => dados(e)).find((d) => d?.k === 'ger' && d.parte === 'unifilar' && d.x0 != null);
+    const x0 = g0 ? g0.x0 : Math.min(...fileira.map((e) => e.x));
+    const passo = g0 ? g0.passo : passoDe(fileira.map((e) => e.x));
+    const pos = posicoes(res.linhas, q.d.sistema);
+    let semDR = 0;
+    doc.change('BRUNIFILAR', () => {
+      const mDJ = copiaDe(modDJ), mDR = modDR ? copiaDe(modDR) : null;
+      for (const e of fileira) doc.remove(e.id, map);
+      pos.forEach((p, i) => {
+        const mod = p.k === 'dj' ? mDJ : mDR;
+        if (!mod) { semDR++; return; }
+        const e = { ...JSON.parse(JSON.stringify(mod)), x: x0 + i * passo, y: mDJ.y };
+        e.attrs = { ...(e.attrs || {}), ...(p.k === 'dj' ? attrsCircuito(p.linha) : { IN_DR_H: p.in + 'A', POLOS_DR_H: p.polos }) };
+        const ent = doc.add(e, map);
+        gravarEm(doc, map, ent.id, { k: 'ger', parte: 'unifilar', quadro: q.d.nome, ...(p.k === 'dj' ? { circ: p.linha.id } : { dr: p.nome }), x0, passo });
+      });
+      for (const e of [...map.values()]) {
+        if (e.type === 'insert' && nomeDe(doc.blocks, e.block) === 'CIRCUITO' && e.dyn?.state === 'DJ_H') {
+          const pg = polosDe(q.d.sistema === 'F+N' ? 'F+N+T' : '3F+T');
+          doc.update(e.id, { ...e, attrs: { ...(e.attrs || {}), IN_DJ_H: (res.djGeral ?? '—') + 'A', POLOS_DJ_H: pg.polos } }, map);
+        } else if (e.type === 'insert' && nomeDe(doc.blocks, e.block) === 'E-TXT QD') {
+          const a = { ...(e.attrs || {}) };
+          for (const k of Object.keys(a)) { if (/ɸ|^3|^1/.test(k)) a[k] = textoTensao(q.d); if (/^QD-/.test(k)) a[k] = q.d.nome; }
+          doc.update(e.id, { ...e, attrs: a }, map);
+        } else if ((e.type === 'text' || e.type === 'mtext') && /Imin\s*=/i.test(e.s || '')) {
+          doc.update(e.id, { ...e, s: textoBarramento(q.d, res.djGeral) }, map);
+        }
+      }
+      // o contorno tracejado do quadro acompanha a fileira quando ela passa da borda
+      const fim = x0 + pos.length * passo;
+      for (const e of [...map.values()]) {
+        if (e.type !== 'poly' || !e.closed || !/dash/i.test(e.lt || '') || e.pts.length !== 4) continue;
+        const xs = e.pts.map((p) => p.x), ys = e.pts.map((p) => p.y), mx = Math.max(...xs);
+        if (!(Math.min(...xs) < x0 && mx > x0 && Math.min(...ys) < mDJ.y && Math.max(...ys) > mDJ.y)) continue;
+        if (fim + passo > mx) doc.update(e.id, { ...e, pts: e.pts.map((p) => (p.x === mx ? { ...p, x: fim + passo } : p)) }, map);
+      }
+    });
+    if (semDR) c.print(t('aviso.unif.dr', { n: semDR }));
+    c.print(t('done.unif', { n: res.linhas.length, nome: q.d.nome, folha: L.name, dj: res.djGeral ?? '—' }));
   });
 
   cmd('BRROTA', ['BRR'], async (c) => {
