@@ -7,9 +7,14 @@
  * pedaço de barramento; um DR horizontal (estado DR_H) ocupa uma posição da fileira e os circuitos atrás dele vêm logo
  * depois. O unifilar se monta só trocando a fileira: copiar o circuito-modelo em cada posição e preencher os atributos.
  *
- *   posicoes(linhas)  → a fileira: circuitos sem DR (na ordem C.1, C.2…), depois cada DR e os circuitos dele
- *   attrsCircuito(l)  → NOME, CIRCUITO, IN_DJ_V, POLOS_DJ, III_V
- *   drPara(linhas)    → o DR: menor corrente comercial ≥ o maior disjuntor atrás dele
+ * O DR, como a Extratech faz: pelo disjuntor geral. Havendo DR comercial ≥ o geral (até 125 A), um DR geral protege todos
+ * os circuitos; acima disso, não há DR geral e só os circuitos que a NBR 5410 exige (5.1.3.2.2; `dr` marcado no circuito,
+ * as tomadas por padrão) levam DR próprio (CIRCUITO no estado DJ+DR), do tamanho comercial ≥ o disjuntor do circuito.
+ *
+ *   posicoes(linhas, sistema, djGeral) → a fileira: [DR geral,] os circuitos na ordem C.1, C.2…, cada um com o DR próprio
+ *   attrsCircuito(l)  → NOME, CIRCUITO, IN_DJ_V, POLOS_DJ, III_V (e IN_DR, N_POLOS com DR próprio)
+ *   drGeral(djGeral)  → o DR geral: o comercial ≥ o geral, ou null acima de 125 A
+ *   drDe(dj)          → o DR próprio de um circuito: o comercial ≥ o disjuntor
  *   imin(djGeral)     → a corrente do barramento: o tamanho comercial logo acima do disjuntor geral (150 A → 160 A)
  */
 import { DISJUNTORES } from './tabelas.js';
@@ -27,11 +32,17 @@ export function polosDe(alim) {
   return { polos: '1P', traco: 'I' };
 }
 
-/** O DR de um grupo de circuitos. → corrente (A) */
-export function drPara(linhas) {
-  const maior = Math.max(0, ...linhas.map((l) => l.dj || 0));
-  return DRS.find((d) => d >= maior) ?? DRS[DRS.length - 1];
+/** O DR geral: o comercial ≥ o disjuntor geral; null quando o geral passa do maior DR (então só os circuitos exigidos têm DR). */
+export function drGeral(djGeral) {
+  if (!djGeral) return null;
+  return DRS.find((d) => d >= djGeral) ?? null;
 }
+
+/** O DR próprio de um circuito: o comercial ≥ o disjuntor dele (o maior, se passar). */
+export const drDe = (dj) => DRS.find((d) => d >= (dj || 0)) ?? DRS[DRS.length - 1];
+
+/** Polos do DR pela alimentação: 4P no trifásico, 2P no resto. */
+const polosDR = (alim) => (/^3F/.test(alim || '') ? '4P' : '2P');
 
 /** A corrente do barramento ("Imin" do Piracanjuba): o tamanho comercial logo acima do disjuntor geral. */
 export function imin(djGeral) {
@@ -39,27 +50,21 @@ export function imin(djGeral) {
   return DISJUNTORES.find((d) => d > djGeral) ?? djGeral;
 }
 
-/** A fileira do unifilar. → [{ k:'dj', linha } | { k:'dr', nome, in, polos, linhas }] */
-export function posicoes(linhas, sistema = '3F') {
-  const sem = linhas.filter((l) => !l.dr).sort(porOrdem);
-  const grupos = new Map();
-  for (const l of linhas.filter((x) => x.dr).sort(porOrdem)) {
-    const k = String(l.dr).toUpperCase();
-    if (!grupos.has(k)) grupos.set(k, []);
-    grupos.get(k).push(l);
-  }
-  const out = sem.map((linha) => ({ k: 'dj', linha }));
-  for (const [nome, ls] of [...grupos].sort((a, b) => a[0].localeCompare(b[0]))) {
-    out.push({ k: 'dr', nome, in: drPara(ls), polos: sistema === '3F' ? '4P' : '2P', linhas: ls });
-    for (const linha of ls) out.push({ k: 'dj', linha });
-  }
-  return out;
+/**
+ * A fileira do unifilar. Com DR geral: o DR e todos os circuitos atrás dele; sem DR geral: os circuitos, os exigidos com DR
+ * próprio. → [{ k:'dr', nome, in, polos } | { k:'dj', linha, dr?: { in, polos } }]
+ */
+export function posicoes(linhas, sistema = '3F', djGeral = null) {
+  const ord = linhas.slice().sort(porOrdem);
+  const g = drGeral(djGeral);
+  if (g) return [{ k: 'dr', nome: 'DR', in: g, polos: sistema === 'F+N' ? '2P' : '4P' }, ...ord.map((linha) => ({ k: 'dj', linha }))];
+  return ord.map((linha) => ({ k: 'dj', linha, ...(linha.dr ? { dr: { in: drDe(linha.dj), polos: polosDR(linha.alim) } } : {}) }));
 }
 
-/** Os atributos do CIRCUITO no estado DJ. */
-export function attrsCircuito(l) {
+/** Os atributos do CIRCUITO no estado DJ (e DJ+DR, com o DR próprio). */
+export function attrsCircuito(l, dr = null) {
   const p = polosDe(l.alim);
-  return { NOME: String(l.desc || '').toUpperCase(), CIRCUITO: l.id, IN_DJ_V: l.dj != null ? l.dj + 'A' : '—', POLOS_DJ: p.polos, III_V: p.traco };
+  return { NOME: String(l.desc || '').toUpperCase(), CIRCUITO: l.id, IN_DJ_V: l.dj != null ? l.dj + 'A' : '—', POLOS_DJ: p.polos, III_V: p.traco, ...(dr ? { IN_DR: dr.in + 'A', N_POLOS: dr.polos } : {}) };
 }
 
 /** A tensão fase-neutro nominal de uma tensão de linha (380 → 220, como se escreve; não 219). */

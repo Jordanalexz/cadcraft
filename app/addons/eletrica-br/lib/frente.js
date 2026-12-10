@@ -36,21 +36,22 @@ function dispositivo(out, x, y, n, rotulo, layer, { vermelho = false, sobre = ''
   if (sobre) out.push(texto(x + w / 2, y + H + 2.5, 1.6, sobre, COR.texto, layer));
 }
 
-/** As fileiras: a primeira com geral, DPS e os DRs; depois os circuitos sem DR e, numa fileira nova, os de cada DR. */
+/** As fileiras: a primeira com geral, DPS e o DR geral; depois os circuitos, cada DR próprio ao lado do disjuntor dele. */
 export function fileiras(res, q, max = 24) {
   const pg = polosDe(q.sistema === 'F+N' ? 'F+N+T' : '3F+T');
-  const pos = posicoes(res.linhas, q.sistema);
+  const pos = posicoes(res.linhas, q.sistema, res.djGeral);
   const topo = [{ n: Number(pg.polos[0]), rotulo: 'C' + (res.djGeral ?? '?'), sobre: 'GERAL' }, { n: pg.polos === '3P' ? 4 : 2, rotulo: 'DPS', dps: true }];
-  for (const p of pos) if (p.k === 'dr') topo.push({ n: p.polos === '4P' ? 4 : 2, rotulo: `IDR\n${p.in}A\n30mA`, sobre: p.nome });
+  for (const p of pos) if (p.k === 'dr') topo.push({ n: p.polos === '4P' ? 4 : 2, rotulo: `IDR\n${p.in}A\n30mA`, sobre: 'DR GERAL' });
   const out = [topo];
   let atual = [], usados = 0;
   const fecha = () => { if (atual.length) out.push(atual); atual = []; usados = 0; };
   for (const p of pos) {
-    if (p.k === 'dr') { fecha(); continue; }
-    const l = p.linha, n = Number(polosDe(l.alim).polos[0]);
-    if (usados + n > max) fecha();
+    if (p.k === 'dr') continue;
+    const l = p.linha, n = Number(polosDe(l.alim).polos[0]), nd = p.dr ? (p.dr.polos === '4P' ? 4 : 2) : 0;
+    if (usados + n + nd > max) fecha();
+    if (nd) atual.push({ n: nd, rotulo: `IDR\n${p.dr.in}A\n30mA`, sobre: '' });
     atual.push({ n, rotulo: (l.curva || 'C') + (l.dj ?? '?'), sobre: l.id });
-    usados += n;
+    usados += n + nd;
   }
   fecha();
   return out;

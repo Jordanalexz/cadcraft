@@ -59,7 +59,7 @@
   "ask.circ.dj": "Disjuntor (A; A = automático)",
   "ask.circ.cabo": "Cabo (mm²; A = automático)",
   "ask.circ.dist": "Distância (m; A = automático)",
-  "ask.circ.dr": "DR (ex.: DR1; N = nenhum)",
+  "ask.circ.dr": "Precisa de DR próprio pela NBR 5410 (5.1.3.2.2: tomadas em área externa ou molhada, banheiros…)? Vale quando o geral passa de 125 A",
   "done.circ.novo": "Circuito {id} criado ({n} pontos).",
   "done.circ.editado": "Circuito {id} alterado ({n} pontos).",
   "err.sem.quadro": "Nenhum quadro no desenho. Use BRQUADRO.",
@@ -117,11 +117,13 @@
   "ask.qual.quadro": "Qual quadro? ({lista})",
   "err.sem.dug": "Não achei a prancha do unifilar: um layout DUG, ou um layout com o disjuntor geral (bloco CIRCUITO no estado DJ_H). Comece do DWG-modelo da Extratech.",
   "err.unif.modelo": "A prancha não tem nenhum bloco CIRCUITO no estado DJ para servir de modelo dos circuitos.",
-  "aviso.unif.dr": "{n} DR(s) sem desenho: a prancha não tem um CIRCUITO no estado DR_H para copiar.",
+  "aviso.unif.dr": "{n} DR(s) sem desenho: a prancha não tem CIRCUITO no estado DR_H (DR geral) ou DJ+DR (DR próprio) para usar.",
   "done.unif": "Unifilar do {nome} montado na folha {folha}: {n} circuito(s), disjuntor geral {dj} A.",
   "cmd.brunifilar.help": "Monta o diagrama unifilar do quadro na prancha DUG, com os blocos da própria prancha.",
   "ask.frente.onde": "Onde pôr a vista frontal do quadro (canto inferior esquerdo)?",
   "done.frente": "Vista frontal do {nome} desenhada.",
   "done.frente.atual": "Vista frontal do {nome} atualizada no lugar onde já estava.",
-  "cmd.brfrente.help": "Desenha a vista frontal do quadro (montagem): caixa, trilhos, disjuntores com etiqueta, DPS, IDR e barras de neutro e terra."
+  "cmd.brfrente.help": "Desenha a vista frontal do quadro (montagem): caixa, trilhos, disjuntores com etiqueta, DPS, IDR e barras de neutro e terra.",
+  "sim": "Sim",
+  "nao": "Não"
 }

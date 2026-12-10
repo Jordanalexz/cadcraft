@@ -90,10 +90,14 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
 
 // ---- unifilar (lib/unifilar.js), com os números do Piracanjuba
 {
-  const { imin, drPara, posicoes, textoBarramento } = await import('../lib/unifilar.js');
-  ok(imin(150) === 160 && imin(63) === 70 && drPara([{ dj: 20 }, { dj: 63 }]) === 63 && drPara([{ dj: 20 }]) === 25, 'Imin: o tamanho acima do geral (150 → 160 A, como no Piracanjuba); DR: comercial ≥ o maior disjuntor');
-  const pos = posicoes([{ id: 'C.3', dr: 'DR1' }, { id: 'C.1' }, { id: 'C.10', dr: 'DR1' }, { id: 'C.2' }]);
-  ok(pos.map((p) => p.k === 'dr' ? 'DR' : p.linha.id).join() === 'C.1,C.2,DR,C.3,C.10', 'fileira como no Piracanjuba: sem DR primeiro, depois o DR e os dele, em ordem numérica', JSON.stringify(pos.map((p) => p.k)));
+  const { imin, drGeral, drDe, posicoes, textoBarramento } = await import('../lib/unifilar.js');
+  ok(imin(150) === 160 && imin(63) === 70, 'Imin: o tamanho acima do geral (150 → 160 A, como no Piracanjuba)');
+  ok(drGeral(100) === 100 && drGeral(90) === 100 && drGeral(125) === 125 && drGeral(150) === null && drDe(20) === 25 && drDe(32) === 40 && drDe(63) === 63, 'DR pelo disjuntor geral (comercial ≥ geral, até 125 A); acima disso, DR próprio do tamanho ≥ o disjuntor do circuito');
+  const ls = [{ id: 'C.3', dr: true, dj: 20, alim: 'F+N+T' }, { id: 'C.1', dj: 25 }, { id: 'C.10', dr: true, dj: 32, alim: '3F+T' }, { id: 'C.2', dj: 20 }];
+  const pg = posicoes(ls, '3F', 100);
+  ok(pg.map((p) => (p.k === 'dr' ? 'DR' + p.in : p.linha.id + (p.dr ? '+DR' : ''))).join() === 'DR100,C.1,C.2,C.3,C.10' && pg[0].polos === '4P', 'geral até 125 A: um DR geral do tamanho do geral protege todos os circuitos', JSON.stringify(pg));
+  const pg2 = posicoes(ls, '3F', 150);
+  ok(pg2.map((p) => (p.k === 'dr' ? 'DR' : p.linha.id + (p.dr ? '+DR' + p.dr.in + '/' + p.dr.polos : ''))).join() === 'C.1,C.2,C.3+DR25/2P,C.10+DR40/4P', 'geral acima de 125 A: sem DR geral; DR próprio só nos circuitos marcados', JSON.stringify(pg2));
   ok(textoBarramento({ tensao: 380, sistema: '3F' }, 150) === '3ɸ-380/220V - Imin = 160A', 'texto do barramento igual ao da prancha');
 }
 
@@ -209,7 +213,7 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
     const circsQ = de('circ').map(dados);
     ok(fil.length === circsQ.length + 1 && fil.every((e, i) => near(e.x, 489.05 + i * 19.915, 1e-6) && e.y === 719.8), 'a fileira: um CIRCUITO por circuito e um DR, a cada 19,915 a partir do primeiro', JSON.stringify(fil.map((e) => [e.dyn.state, +e.x.toFixed(2), e.attrs.CIRCUITO])));
     const dr = fil.findIndex((e) => e.dyn.state === 'DR_H');
-    ok(dr >= 0 && fil.slice(dr + 1).every((e) => circsQ.find((d) => d.id === e.attrs.CIRCUITO)?.dr) && fil.slice(0, dr).every((e) => !circsQ.find((d) => d.id === e.attrs.CIRCUITO)?.dr), 'os circuitos sem DR primeiro; o DR e, atrás dele, os circuitos dele (as tomadas)', JSON.stringify(fil.map((e) => e.dyn.state + ':' + e.attrs.CIRCUITO)));
+    ok(dr === 0 && fil.slice(1).every((e) => e.dyn.state === 'DJ'), 'geral pequeno: o DR geral primeiro e todos os circuitos atrás dele', JSON.stringify(fil.map((e) => e.dyn.state + ':' + e.attrs.CIRCUITO)));
     const forca = circsQ.find((d) => d.tipo === 'forca');
     const fAc = fil.find((e) => e.attrs.CIRCUITO === forca.id);
     ok(fAc && fAc.attrs.IN_DJ_V === '25A' && fAc.attrs.POLOS_DJ === '1P' && fAc.attrs.III_V === 'I' && fAc.attrs.NOME === forca.desc.toUpperCase(), 'atributos do circuito: nome, C.x, 25A, 1P', JSON.stringify(fAc?.attrs));
