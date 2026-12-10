@@ -219,6 +219,18 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
     await type('BRUNIFILAR');
     ok([...L.entities.values()].filter((e) => e.block === 'CIRCUITO' && (e.dyn?.state === 'DJ' || e.dyn?.state === 'DR_H')).length === fil.length, 'BRUNIFILAR de novo não duplica a fileira');
   }
+  // BRFRENTE: a vista frontal num bloco leve, onde clicar (na planta, em tamanho real: módulo de 6 mm × 3)
+  {
+    await type('BRFRENTE', '1000,0');
+    const vf = doc.all().filter((e) => e.type === 'insert' && /^BR-FRENTE /.test(e.block));
+    const def = vf[0] && doc.blocks.get(vf[0].block);
+    const txs = (def?.entities || []).filter((e) => e.type === 'text').map((e) => e.s);
+    ok(vf.length === 1 && near(vf[0].sx, 0.003, 1e-12) && vf[0].x === 1000 && dados(vf[0])?.parte === 'frente', 'BRFRENTE insere um bloco onde clica, na escala real', JSON.stringify(vf.map((e) => [e.block, e.sx, e.x])));
+    ok(txs.includes('C25') && txs.includes('DPS') && txs.includes('GERAL') && txs.some((s) => /^IDR/.test(s) || s === 'IDR') && txs.includes('N') && txs.includes('PE') && txs.some((s) => /^QDG - 3ɸ-380\/220V$/.test(s)), 'a vista tem o disjuntor C25 do ar-condicionado, geral, DPS, IDR, barras N e PE e o título', JSON.stringify(txs));
+    ok(def.entities.length < 300 && def.entities.filter((e) => e.type === 'hatch').length < 60, 'leve: poucas entidades', def.entities.length + ' entidades');
+    await type('BRFRENTE');
+    ok(doc.all().filter((e) => e.type === 'insert' && /^BR-FRENTE /.test(e.block)).length === 1, 'BRFRENTE de novo atualiza o bloco, sem outra cópia');
+  }
   if (process.argv.includes('--verbose')) console.log(log.join('\n'));
 }
 
