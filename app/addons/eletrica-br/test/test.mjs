@@ -88,6 +88,15 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   ok(comprimento(Q, [{ x: 3, y: 4 }, { x: 10, y: 4 }]) === 14, 'comprimento em ângulo reto: 3+4 até o primeiro, mais 7');
 }
 
+// ---- unifilar (lib/unifilar.js), com os números do Piracanjuba
+{
+  const { imin, drPara, posicoes, textoBarramento } = await import('../lib/unifilar.js');
+  ok(imin(150) === 160 && imin(63) === 70 && drPara([{ dj: 20 }, { dj: 63 }]) === 63 && drPara([{ dj: 20 }]) === 25, 'Imin: o tamanho acima do geral (150 → 160 A, como no Piracanjuba); DR: comercial ≥ o maior disjuntor');
+  const pos = posicoes([{ id: 'C.3', dr: 'DR1' }, { id: 'C.1' }, { id: 'C.10', dr: 'DR1' }, { id: 'C.2' }]);
+  ok(pos.map((p) => p.k === 'dr' ? 'DR' : p.linha.id).join() === 'C.1,C.2,DR,C.3,C.10', 'fileira como no Piracanjuba: sem DR primeiro, depois o DR e os dele, em ordem numérica', JSON.stringify(pos.map((p) => p.k)));
+  ok(textoBarramento({ tensao: 380, sistema: '3F' }, 150) === '3ɸ-380/220V - Imin = 160A', 'texto do barramento igual ao da prancha');
+}
+
 // ---- os comandos num desenho em memória: BRQUADRO, BRLUZ/BRTOMADA, BRDIMENSIONAR, BRCIRCUITO, BRMOVER
 {
   const { setup } = await import('./harness.mjs');
@@ -179,6 +188,37 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   h.host.selection = new Set([luz[0].id]);   // selecionado antes do comando
   await type('BRMOVER', 'C.99');
   ok(dados(doc.get(luz[0].id)).circ === 'C.99' && log.some((s) => /C\.99.*BRCIRCUITO/.test(s)), 'BRMOVER passa o ponto para outro circuito', dados(doc.get(luz[0].id)).circ);
+  // BRUNIFILAR: a prancha DUG como no Piracanjuba (CIRCUITO dinâmico: geral DJ_H, circuitos DJ a cada 19,915, um DR_H)
+  {
+    const L = { name: 'DUG', paper: { w: 1189, h: 841, unit: 'mm', x0: 0, y0: 0 }, entities: new Map() };
+    doc.layouts.push(L);
+    const tags = ['NOME', 'CIRCUITO', 'IN_DJ_V', 'POLOS_DJ', 'III_V', 'IN_DJ_H', 'POLOS_DJ_H', 'IN_DR_H', 'POLOS_DR_H'];
+    const a0 = Object.fromEntries(tags.map((k) => [k, 'X']));
+    doc.change('dug', () => {
+      doc.defineBlock({ name: 'CIRCUITO', base: { x: 0, y: 0 }, entities: [linha], attdefs: tags.map((tag, i) => ({ type: 'attdef', tag, prompt: tag, s: '', x: 0, y: -i, h: 1 })) });
+      doc.defineBlock({ name: 'E-TXT QD', base: { x: 0, y: 0 }, entities: [linha], attdefs: ['QD-XX', '3ɸ-YYY/XXXV'].map((tag, i) => ({ type: 'attdef', tag, prompt: tag, s: '', x: 0, y: -i, h: 1 })) });
+      doc.add({ type: 'insert', block: 'CIRCUITO', x: 490, y: 798, sx: 1.53, sy: 1.53, rot: 0, layer: '0', dyn: { state: 'DJ_H' }, attrs: { ...a0 } }, L.entities);
+      for (let i = 0; i < 6; i++) doc.add({ type: 'insert', block: 'CIRCUITO', x: 489.05 + i * 19.915, y: 719.8, sx: 1.53, sy: 1.53, rot: 0, layer: '0', dyn: { state: i === 4 ? 'DR_H' : 'DJ' }, attrs: { ...a0 } }, L.entities);
+      doc.add({ type: 'insert', block: 'E-TXT QD', x: 662, y: 828, sx: 1.53, sy: 1.53, rot: 0, layer: '0', attrs: { 'QD-XX': '', '3ɸ-YYY/XXXV': '3ɸ-YYY/XXXV' } }, L.entities);
+      doc.add({ type: 'text', x: 524, y: 721, h: 3, s: '3ɸ-380/220V - Imin = 160A', layer: '_TXT' }, L.entities);
+      doc.add({ type: 'poly', closed: true, lt: 'DASHED', layer: '_DUG-EQUIP NOVO', pts: [{ x: 540, y: 593 }, { x: 540, y: 828 }, { x: 432, y: 828 }, { x: 432, y: 593 }] }, L.entities);
+    });
+    await type('BRUNIFILAR');
+    const ins = [...L.entities.values()].filter((e) => e.block === 'CIRCUITO');
+    const fil = ins.filter((e) => e.dyn?.state === 'DJ' || e.dyn?.state === 'DR_H').sort((a, b) => a.x - b.x);
+    const circsQ = de('circ').map(dados);
+    ok(fil.length === circsQ.length + 1 && fil.every((e, i) => near(e.x, 489.05 + i * 19.915, 1e-6) && e.y === 719.8), 'a fileira: um CIRCUITO por circuito e um DR, a cada 19,915 a partir do primeiro', JSON.stringify(fil.map((e) => [e.dyn.state, +e.x.toFixed(2), e.attrs.CIRCUITO])));
+    const dr = fil.findIndex((e) => e.dyn.state === 'DR_H');
+    ok(dr >= 0 && fil.slice(dr + 1).every((e) => circsQ.find((d) => d.id === e.attrs.CIRCUITO)?.dr) && fil.slice(0, dr).every((e) => !circsQ.find((d) => d.id === e.attrs.CIRCUITO)?.dr), 'os circuitos sem DR primeiro; o DR e, atrás dele, os circuitos dele (as tomadas)', JSON.stringify(fil.map((e) => e.dyn.state + ':' + e.attrs.CIRCUITO)));
+    const forca = circsQ.find((d) => d.tipo === 'forca');
+    const fAc = fil.find((e) => e.attrs.CIRCUITO === forca.id);
+    ok(fAc && fAc.attrs.IN_DJ_V === '25A' && fAc.attrs.POLOS_DJ === '1P' && fAc.attrs.III_V === 'I' && fAc.attrs.NOME === forca.desc.toUpperCase(), 'atributos do circuito: nome, C.x, 25A, 1P', JSON.stringify(fAc?.attrs));
+    ok(/^\d+A$/.test(fil[dr].attrs.IN_DR_H) && fil[dr].attrs.POLOS_DR_H === '4P', 'o DR: corrente comercial e 4P', JSON.stringify(fil[dr].attrs));
+    const geral = ins.find((e) => e.dyn?.state === 'DJ_H'), txq = [...L.entities.values()].find((e) => e.block === 'E-TXT QD'), tim = [...L.entities.values()].find((e) => e.type === 'text');
+    ok(/^\d+A$/.test(geral.attrs.IN_DJ_H) && geral.attrs.POLOS_DJ_H === '3P' && txq.attrs['3ɸ-YYY/XXXV'] === '3ɸ-380/220V' && txq.attrs['QD-XX'] === 'QDG' && /^3ɸ-380\/220V - Imin = \d+A$/.test(tim.s), 'geral, E-TXT QD e o texto do barramento preenchidos', JSON.stringify([geral.attrs.IN_DJ_H, txq.attrs, tim.s]));
+    await type('BRUNIFILAR');
+    ok([...L.entities.values()].filter((e) => e.block === 'CIRCUITO' && (e.dyn?.state === 'DJ' || e.dyn?.state === 'DR_H')).length === fil.length, 'BRUNIFILAR de novo não duplica a fileira');
+  }
   if (process.argv.includes('--verbose')) console.log(log.join('\n'));
 }
 

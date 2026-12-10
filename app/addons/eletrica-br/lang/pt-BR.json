@@ -113,5 +113,11 @@
   "done.rotas": "{n} rota(s) desenhada(s) a partir do quadro.",
   "done.rotulos": "{n} rótulo(s) C.x #bitola nos pontos.",
   "aviso.sem.rotulo": "Sem bloco de rótulo (E-ROTA DE CABOS) na biblioteca: os pontos ficaram sem rótulo. Escolha um em BRBIBLIOTECA.",
-  "cmd.brrota.help": "Desenha de novo a rota de todos os circuitos, do quadro pelos pontos (uma rota ajeitada à mão é refeita)."
+  "cmd.brrota.help": "Desenha de novo a rota de todos os circuitos, do quadro pelos pontos (uma rota ajeitada à mão é refeita).",
+  "ask.qual.quadro": "Qual quadro? ({lista})",
+  "err.sem.dug": "Não achei a prancha do unifilar: um layout DUG, ou um layout com o disjuntor geral (bloco CIRCUITO no estado DJ_H). Comece do DWG-modelo da Extratech.",
+  "err.unif.modelo": "A prancha não tem nenhum bloco CIRCUITO no estado DJ para servir de modelo dos circuitos.",
+  "aviso.unif.dr": "{n} DR(s) sem desenho: a prancha não tem um CIRCUITO no estado DR_H para copiar.",
+  "done.unif": "Unifilar do {nome} montado na folha {folha}: {n} circuito(s), disjuntor geral {dj} A.",
+  "cmd.brunifilar.help": "Monta o diagrama unifilar do quadro na prancha DUG, com os blocos da própria prancha."
 }
