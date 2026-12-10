@@ -63,6 +63,17 @@ export function mountPlot(ctx) {
   plotUi.pen.append(...PEN_WIDTHS.map((w) => el('option', { value: String(w) }, w.toFixed(2) + ' mm')));
   const plotPrefs = (() => { try { return JSON.parse(localStorage.getItem('cadcraft.plot') || '{}'); } catch { return {}; } })();
   let plotState = null;   // { c, win, list, sheet, done }
+  /** A extensão do modelo: a da vista quando ela mostra o modelo; senão a da plotagem, guardada enquanto o desenho não muda
+   *  (calculá-la monta a plotagem inteira: 11 s num desenho com 800 mil objetos em blocos, a cada mudança no diálogo). */
+  let extMemo = null;
+  function modelExt() {
+    const v = host.modelExtents?.();
+    if (v && v.maxX > v.minX && v.maxY > v.minY) return v;
+    if (extMemo?.doc === doc && extMemo.version === doc.version) return extMemo.b;
+    const b = extentsOf(doc);
+    extMemo = { doc, version: doc.version, b };
+    return b;
+  }
 
   function plotDialog(c) {
     fieldsAuto(doc, 'p');   // ORS.22: fields update before a plot when the drawing's setting says so
@@ -235,7 +246,7 @@ export function mountPlot(ctx) {
       if (!sheet.framed) return { sheet: null, info: t('app.there_nothing_plot_yet') };
       return { sheet, info: t(sheet.scale.fits ? 'plot.sheet.part' : 'plot.sheet.part.toobig', { scale: sheet.scale.label }) };
     }
-    const area = plotUi.area.value === 'window' ? plotState?.win : plotUi.area.value === 'display' ? host.viewExtents() : extentsOf(doc);
+    const area = plotUi.area.value === 'window' ? plotState?.win : plotUi.area.value === 'display' ? host.viewExtents() : modelExt();
     if (!area) return { sheet: null, info: plotUi.area.value === 'window' ? t('app.pick_window_plot') : t('app.there_nothing_plot_yet') };
     const sheet = modelSheet(doc, { area, paper: plotUi.paper.value, portrait: plotUi.orient.value === 'portrait', n: plotUi.scale.value ? +plotUi.scale.value : null, ...(host.plotSetups?.extras() || {}) });   // ORS3.1: a person's own paper, its margins, the offset
     const mm = (v) => fmt(Math.round(v * 10) / 10);
@@ -292,7 +303,7 @@ export function mountPlot(ctx) {
 
   /** Tile over pages: the plan from the area, the grid in the info line and the preview. */
   function updateTiled() {
-    const area = plotUi.area.value === 'window' ? plotState?.win : plotUi.area.value === 'display' ? host.viewExtents() : extentsOf(doc);
+    const area = plotUi.area.value === 'window' ? plotState?.win : plotUi.area.value === 'display' ? host.viewExtents() : modelExt();
     const off = (v) => { plotUi.save.disabled = plotUi.open.disabled = plotUi.png.disabled = plotUi.svg.disabled = plotUi.dwf.disabled = plotUi.html.disabled = plotUi.print.disabled = v; };
     const cv = plotUi.canvas, box = cv.parentElement.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(box.width * dpr); cv.height = Math.round(box.height * dpr);
