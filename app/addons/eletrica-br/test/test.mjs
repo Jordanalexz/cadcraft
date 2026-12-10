@@ -68,7 +68,27 @@ const b = balancear([{ id: 'a', va: 5000 }, { id: 'b', va: 4000 }, { id: 'c', va
 ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') === 'T' && !b.has('e'), 'balancear: o mais pesado na fase mais leve; trifásicos ficam', JSON.stringify([...b]));
 
 
-// ---- os comandos num desenho em memória (BRQUADRO, BRPONTO, BRCIRCUITO, BRDIMENSIONAR)
+// ---- circuitos automáticos (auto.js)
+{
+  const { agrupar, comprimento } = await import('../lib/auto.js');
+  const Q = { x: 0, y: 0 };
+  // 20 luminárias de 250 VA em duas fileiras longe uma da outra: 5000 VA > 20 A → dois circuitos, um por fileira
+  const lum = [];
+  for (let i = 0; i < 10; i++) lum.push({ id: 'a' + i, x: 10 + i * 3, y: 5, papel: 'luminaria', va: 250 }, { id: 'b' + i, x: 10 + i * 3, y: 40, papel: 'luminaria', va: 250 });
+  const tom = [{ id: 't1', x: 2, y: 2, papel: 'tomada', va: 200 }, { id: 't2', x: 4, y: 2, papel: 'tomada', va: 200 }, { id: 't3', x: 6, y: 2, papel: 'tomada', va: 2500 }];
+  const ar = [{ id: 'ar', x: 30, y: 30, papel: 'forca', va: 1500 }];
+  const g = agrupar([...lum, ...tom, ...ar], Q);
+  const il = g.filter((x) => x.tipo === 'iluminacao');
+  ok(il.length === 2 && il.every((x) => x.va === 2500) && il.some((x) => x.pontos.every((id) => id[0] === 'a')) && il.some((x) => x.pontos.every((id) => id[0] === 'b')), 'iluminação: 5000 VA vira dois circuitos, um por fileira (os mais próximos juntos)', JSON.stringify(il.map((x) => x.pontos)));
+  const tg = g.filter((x) => x.tipo === 'tomada');
+  ok(tg.length === 2 && tg.some((x) => x.pontos.join() === 't1,t2') && tg.some((x) => x.pontos.join() === 't3'), 'tomadas separadas da iluminação; a de 2500 VA (11,4 A > 10 A) tem circuito próprio (NBR 5410 9.5.3.1)', JSON.stringify(tg));
+  ok(g.filter((x) => x.tipo === 'forca').length === 1 && g.find((x) => x.tipo === 'forca').pontos[0] === 'ar', 'ponto de força: circuito próprio');
+  const big = agrupar(Array.from({ length: 18 }, (_, i) => ({ id: 'L' + i, x: i, y: 1, papel: 'luminaria', va: 250 })), Q);
+  ok(big.length === 2 && big.every((x) => x.va === 2250), '4500 VA passam de 20 A: dois circuitos de 2250 VA, a carga dividida por igual', JSON.stringify(big.map((x) => x.va)));
+  ok(comprimento(Q, [{ x: 3, y: 4 }, { x: 10, y: 4 }]) === 14, 'comprimento em ângulo reto: 3+4 até o primeiro, mais 7');
+}
+
+// ---- os comandos num desenho em memória: BRQUADRO, BRLUZ/BRTOMADA, BRDIMENSIONAR, BRCIRCUITO, BRMOVER
 {
   const { setup } = await import('./harness.mjs');
   const h = await setup({ units: 'meters' });
@@ -76,35 +96,45 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
   const linha = { type: 'line', x1: -0.1, y1: 0, x2: 0.1, y2: 0 };
   doc.change('teste', () => {
     for (const name of ['QUADRO NOVO', 'E-PF-MONO', 'iluminação', 'E-ROTA DE CABOS']) doc.defineBlock({ name, base: { x: 0, y: 0 }, entities: [linha] });
-    doc.add({ type: 'insert', block: 'QUADRO NOVO', x: 0, y: 0, sx: 1, sy: 1, rot: 0 }, doc.entities);
   });
   const dados = (e) => started.kinds.getData('eletrica-br', e);
-  // BRQUADRO: clica no quadro e aceita o cabeçalho padrão, com 10 m de alimentador
-  await type('BRQUADRO'); eng.click({ x: 0, y: 0 }); await h.settle();
-  await type('', '', '', '', '', '10', '');
-  const qd = doc.all().find((e) => e.type === 'insert' && e.block === 'QUADRO NOVO');
-  ok(dados(qd)?.k === 'qd' && dados(qd).nome === 'QDG' && dados(qd).tensao === 380 && dados(qd).sistema === '3F' && near(dados(qd).reserva, 0.2, 1e-9), 'BRQUADRO grava o cabeçalho no insert do quadro', JSON.stringify(dados(qd)));
-  // BRPONTO: duas tomadas de 1500 VA no C.1 e três luminárias de 100 VA no C.2
-  await type('BRPONTO', 'N', 'T', '1500', 'C.1', '5,0', '10,0', '');
-  await type('BRPONTO', 'N', 'L', '100', 'C.2', '5,5', '10,5', '15,5', '');
-  const pts = doc.all().filter((e) => dados(e)?.k === 'pt');
-  ok(pts.length === 5 && pts.filter((e) => e.block === 'E-PF-MONO').length === 2 && pts.filter((e) => e.block === 'iluminação').length === 3, 'BRPONTO usa os blocos sugeridos pela biblioteca (E-PF-MONO, iluminação)', pts.map((e) => e.block).join());
-  // BRCIRCUITO: aceita tudo (o tipo vem dos pontos)
-  await type('BRCIRCUITO', 'C.1', '', '', '', '', '', '', '', '', '', '');
-  await type('BRCIRCUITO', 'C.2', '', '', '', '', '', '', '', '', '', '');
-  const circs = doc.all().filter((e) => dados(e)?.k === 'circ');
-  ok(circs.length === 2 && circs.every((e) => e.type === 'point' && e.layer === '_BR-DADOS'), 'BRCIRCUITO cria um POINT por circuito na camada _BR-DADOS');
-  const c1 = circs.map(dados).find((d) => d.id === 'C.1'), c2 = circs.map(dados).find((d) => d.id === 'C.2');
-  ok(c1.tipo === 'tomada' && c2.tipo === 'iluminacao' && c1.djMan === null && c1.fases === '', 'o tipo vem dos pontos; disjuntor e fases ficam automáticos', JSON.stringify(c1));
-  // BRDIMENSIONAR: distribui as fases e lista
+  const de = (k) => doc.all().filter((e) => dados(e)?.k === k);
+  // BRQUADRO: insere o QUADRO NOVO na origem, nome padrão QDG
+  await type('BRQUADRO', '0,0', '');
+  const qd = de('qd');
+  ok(qd.length === 1 && qd[0].block === 'QUADRO NOVO' && dados(qd[0]).nome === 'QDG' && dados(qd[0]).tensao === 380, 'BRQUADRO insere o bloco do quadro onde clica, já com o cabeçalho padrão', JSON.stringify(qd.map(dados)));
+  // pontos sem circuito: duas tomadas de 1500 VA e três luminárias de 100 VA; um ar-condicionado de 5000 VA
+  await type('BRTOMADA', 'P', '1500', '5,0', '10,0', '');
+  await type('BRLUZ', '5,5', '10,5', '15,5', '');
+  await type('BRFORCA', 'P', '5000', '20,0', '');
+  const pts = de('pt');
+  ok(pts.length === 6 && pts.every((e) => dados(e).circ === '') && pts.filter((e) => e.block === 'E-PF-MONO').length === 3 && pts.filter((e) => e.block === 'iluminação').length === 3, 'os pontos entram sem circuito, com os blocos da biblioteca', pts.map((e) => e.block + ':' + dados(e).va).join());
+  // BRDIMENSIONAR monta os circuitos, mede e dimensiona
   log.length = 0;
   await type('BRDIMENSIONAR');
-  const d1 = doc.all().map(dados).find((d) => d?.k === 'circ' && d.id === 'C.1');
-  const l1 = log.find((s) => /^\s+C\.1\b/.test(s)) || '';
-  ok(/F\+N\+T R\b/.test(l1) && d1.fases === 'R', 'BRDIMENSIONAR põe o circuito mais pesado na fase R e grava no circuito', d1.fases);
-  ok(/3[.,]000 VA/.test(l1) && /\b20 A\b/.test(l1) && /2[.,]5 mm²/.test(l1), 'a listagem do C.1: 3000 VA, disjuntor 20 A, 2,5 mm²', l1);
-  ok(log.some((s) => /QDG/.test(s)) && !log.some((s) => /\{\w+\}|\[object|undefined|NaN/.test(s)), 'a listagem tem o cabeçalho e nenhum campo sem preencher', log.join('\n'));
-  ok(log.some((s) => /2,5\/2,5\/2,5 mm²/.test(s)), 'alimentador pequeno fica em 2,5 mm² (mínimo de força, Tabela 47)');
+  const cs = de('circ').map(dados);
+  ok(cs.length === 3 && cs.every((d) => d.auto && d.quadro === 'QDG') && cs.every((e) => e.fases), 'BRDIMENSIONAR monta 3 circuitos (luz, tomadas, força), automáticos, com fase', JSON.stringify(cs.map((d) => [d.id, d.tipo, d.fases])));
+  ok(de('pt').every((e) => dados(e).circ), 'todos os pontos ganharam circuito');
+  const ac = cs.find((d) => d.tipo === 'forca');
+  const lac = log.find((s) => s.includes(' ' + ac.id + ' ')) || '';
+  ok(/5\.000 VA/.test(lac) && /\b25 A\b/.test(lac) && / 4 mm²/.test(lac) && /20,0 m/.test(lac), 'o ar-condicionado: 5000 VA, 25 A, 4 mm² (como o C.1 do Piracanjuba), 20 m medidos do quadro', lac);
+  ok(!log.some((s) => /\{\w+\}|\[object|undefined|NaN/.test(s)), 'a listagem não tem campo sem preencher', log.join('\n'));
+  // BRCIRCUITO: clica num ponto, muda a descrição e fixa o disjuntor
+  const t1 = de('pt').find((e) => e.block === 'E-PF-MONO' && dados(e).va === 1500);
+  await type('BRCIRCUITO'); eng.click({ x: t1.x, y: t1.y }); await h.settle();
+  await type('TOMADAS BAR', '', '', '', '', '25', '', '', '');
+  const ct = de('circ').map(dados).find((d) => d.id === dados(t1).circ);
+  ok(ct.desc === 'TOMADAS BAR' && ct.djMan === 25 && ct.auto === false, 'BRCIRCUITO pelo clique no ponto: descrição e disjuntor manual; deixa de ser automático', JSON.stringify(ct));
+  // um ponto novo e Refazer: o circuito editado fica, os automáticos são refeitos
+  await type('BRLUZ', '30,5', '');
+  await type('BRDIMENSIONAR', 'R');
+  const cs2 = de('circ').map(dados);
+  ok(cs2.some((d) => d.desc === 'TOMADAS BAR') && de('pt').every((e) => dados(e).circ) && cs2.length === 3, 'Refazer mantém o circuito editado e refaz os automáticos com o ponto novo', JSON.stringify(cs2.map((d) => [d.id, d.desc, d.auto])));
+  // BRMOVER
+  const luz = de('pt').filter((e) => e.block === 'iluminação');
+  h.host.selection = new Set([luz[0].id]);   // selecionado antes do comando
+  await type('BRMOVER', 'C.99');
+  ok(dados(doc.get(luz[0].id)).circ === 'C.99' && log.some((s) => /C\.99.*BRCIRCUITO/.test(s)), 'BRMOVER passa o ponto para outro circuito', dados(doc.get(luz[0].id)).circ);
   if (process.argv.includes('--verbose')) console.log(log.join('\n'));
 }
 

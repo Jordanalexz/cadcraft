@@ -6,20 +6,26 @@
  * Tudo o que o add-on guarda fica nos dados do add-on (xdata) dos inserts e de um POINT por circuito (lib/modelo.js):
  * o desenho abre, plota e salva em DWG/DXF igual com ou sem o add-on.
  *
- * Comandos (fase 3):
- *   BRBIBLIOTECA (BRB)   que bloco faz cada papel (luminária, tomada, quadro, rótulo…): sugere pelos nomes, a pessoa confirma
- *   BRQUADRO (BRQ)       escolhe o quadro (insert) e preenche o cabeçalho: nome, tensão, sistema, reserva, local, distância
- *   BRPONTO (BRP)        lança pontos (ou marca inserts que já existem) com papel, potência (VA) e circuito
- *   BRCIRCUITO (BRC)     cria ou edita um circuito: descrição, tipo, alimentação, fases, isolação, DR e valores manuais
- *   BRDIMENSIONAR (BRD)  dimensiona os circuitos do quadro (disjuntor, cabo, queda), distribui as fases e lista o quadro de cargas
+ * O fluxo: põe o quadro, lança os pontos (sem pensar em circuito) e manda dimensionar; os circuitos saem sozinhos.
+ *   BRQUADRO (BRQ)       insere o quadro (bloco da biblioteca) onde clicar; Editar muda o cabeçalho de um quadro já posto
+ *   BRLUZ (BRL), BRTOMADA (BRT), BRFORCA (BRF), BRPONTO (BRP)
+ *                        lança pontos com o bloco da biblioteca e a potência (VA); Selecionar marca blocos que já estão na planta
+ *   BRDIMENSIONAR (BRD)  monta os circuitos dos pontos soltos (auto.js: iluminação e tomadas separadas, > 10 A sozinho, até 20 A
+ *                        por circuito, os pontos mais próximos juntos), mede o comprimento, distribui as fases e lista o quadro
+ *   BRCIRCUITO (BRC)     detalha um circuito: descrição, tipo, alimentação, fases, isolação, DR, valores manuais; um circuito
+ *                        editado deixa de ser automático (Refazer não mexe nele)
+ *   BRBIBLIOTECA (BRB)   que bloco faz cada papel; sugere pelos nomes dos blocos da Extratech
+ *   BRREGRAS             corrente máxima por circuito e o limite do circuito exclusivo
  */
 import { setT, t } from './lib/text.js';
-import { ler, quadroDe, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, escalaDe, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
+import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, escalaDe, ordem, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
 import { quadro as calcQuadro, balancear } from './lib/dimensionamento.js';
+import { agrupar, comprimento, metrosPorUnidade, REGRAS_PADRAO } from './lib/auto.js';
 import { QUADRO_PADRAO, CIRCUITO_PADRAO } from './lib/tabelas.js';
 
 const VA_PADRAO = { luminaria: 100, tomada: 200, forca: 1000 };
 const TIPO_DO_PAPEL = { luminaria: 'iluminacao', tomada: 'tomada', forca: 'forca' };
+const LETRA = { luminaria: 'L', tomada: 'T', forca: 'F' }, PAPEL_DA_LETRA = { L: 'luminaria', T: 'tomada', F: 'forca' };
 
 export function activate(api) {
   setT(api.t);
@@ -30,6 +36,7 @@ export function activate(api) {
   const gravar = (doc, id, d) => { const e = doc.entities.get(id); if (e) doc.update(id, api.data.set(e, d), doc.entities); };
   const projeto = (doc) => ler(doc.entities.values(), dados);
   const ultimo = { circ: '', papel: 'tomada', va: { ...VA_PADRAO } };
+  const regras = () => ({ ...REGRAS_PADRAO, ...(api.storage.get('regras') || {}) });
 
   /** A biblioteca: o que a pessoa escolheu (guardado no navegador), sobre as sugestões pelos nomes de bloco do desenho. */
   const biblioteca = (doc) => ({ ...sugerirBiblioteca(doc.blocks.keys()), ...(api.storage.get('biblioteca') || {}) });
@@ -38,8 +45,11 @@ export function activate(api) {
   /** Um valor manual: Enter mantém o atual, A volta ao automático (null), um número troca. */
   const manual = async (c, key, atual) => { const v = await str(c, key, {}, atual != null ? String(atual) : t('auto')); if (/^a(uto(m[aá]tico)?)?$/i.test(v) || v === t('auto')) return null; return numOu(v, atual ?? null); };
   const numOu = (s, def) => { if (s === null || s === '') return def; const n = Number(String(s).replace(',', '.')); return Number.isFinite(n) ? n : def; };
-  const sec = (s) => (s == null ? '—' : fmt(s, s % 1 ? 1 : 0));
   const fmt = (n, d = 2) => (n === null || n === undefined || !Number.isFinite(n) ? '—' : n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const sec = (s) => (s == null ? '—' : fmt(s, s % 1 ? 1 : 0));
+  const manh = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+  // ---- biblioteca e regras
 
   cmd('BRBIBLIOTECA', ['BRB'], async (c) => {
     const doc = c.doc;
@@ -52,7 +62,6 @@ export function activate(api) {
     if (r === 'E') {
       for (const papel of Object.keys(PAPEIS)) {
         const v = await str(c, 'ask.bib.papel', { papel: t('papel.' + papel) }, atual[papel] || sug[papel] || '');
-        if (v === null) return;
         if (v && !doc.blocks.has(v)) { c.print(t('err.bloco', { bloco: v })); continue; }
         if (v) out[papel] = v; else delete out[papel];
       }
@@ -61,7 +70,44 @@ export function activate(api) {
     c.print(t('done.bib', { n: Object.keys(out).length }));
   });
 
+  cmd('BRREGRAS', [], async (c) => {
+    const r0 = regras();
+    const imax = numOu(await str(c, 'ask.regras.imax', {}, String(r0.imax)), r0.imax);
+    const dedicado = numOu(await str(c, 'ask.regras.dedicado', {}, String(r0.dedicado)), r0.dedicado);
+    api.storage.set('regras', { imax, dedicado });
+    c.print(t('done.regras', { imax, dedicado }));
+  });
+
+  // ---- quadro
+
   cmd('BRQUADRO', ['BRQ'], async (c) => {
+    const doc = c.doc;
+    const bloco = biblioteca(doc).quadro;
+    const temBloco = bloco && doc.blocks.has(bloco);
+    if (!temBloco) c.print(t('err.bib.falta', { papel: t('papel.quadro') }));
+    let rot = 0;
+    for (;;) {
+      const p = temBloco
+        ? await c.point(t('ask.quadro.onde'), { options: [opt('G', t('opt.girar')), opt('E', t('opt.editar'))] })
+        : { option: 'E' };
+      if (p?.option === 'G') { rot = (rot + Math.PI / 2) % (2 * Math.PI); continue; }
+      if (p?.option === 'E') { await editarQuadro(c); return; }
+      if (!p) return;
+      const m = projeto(doc);
+      const nomes = new Set(m.quadros.map((q) => q.d.nome));
+      const def = !nomes.has('QDG') ? 'QDG' : 'QD' + (m.quadros.filter((q) => !q.d.copia).length + 1);
+      const nome = (await str(c, 'ask.quadro.nome', {}, def)).toUpperCase();
+      const copia = nomes.has(nome);
+      const { sx, sy } = escalaDe(doc.entities.values(), bloco);
+      const d = copia ? { k: 'qd', nome, copia: true } : { ...QUADRO_PADRAO, k: 'qd', nome };
+      doc.change('BRQUADRO', () => { const ent = doc.add({ type: 'insert', block: bloco, x: p.x, y: p.y, sx, sy, rot }, doc.entities); gravar(doc, ent.id, d); });
+      c.print(t(copia ? 'done.quadro.copia' : 'done.quadro.posto', { nome, tensao: d.tensao, sistema: d.sistema }));
+      return;
+    }
+  });
+
+  /** Muda o cabeçalho de um quadro já posto (ou transforma um bloco qualquer em quadro). */
+  const editarQuadro = async (c) => {
     const doc = c.doc;
     const pick = await c.entity(t('ask.quadro.pick'));
     if (!pick) return;
@@ -70,79 +116,181 @@ export function activate(api) {
     const m = projeto(doc);
     const tem = dados(e);
     const d0 = { ...QUADRO_PADRAO, ...(tem && tem.k === 'qd' ? tem : {}) };
-    const nome = await str(c, 'ask.quadro.nome', {}, d0.nome); if (nome === null) return;
-    const outro = m.quadros.find((q) => q.id !== id && q.d.nome === (nome || d0.nome) && !q.d.copia);
-    if (outro) {
-      gravar0(doc, id, { k: 'qd', nome: nome || d0.nome, copia: true });
-      c.print(t('done.quadro.copia', { nome: nome || d0.nome }));
+    const nome = (await str(c, 'ask.quadro.nome', {}, d0.nome)).toUpperCase();
+    if (m.quadros.some((q) => q.id !== id && q.d.nome === nome && !q.d.copia)) {
+      doc.change('BRQUADRO', () => gravar(doc, id, { k: 'qd', nome, copia: true }));
+      c.print(t('done.quadro.copia', { nome }));
       return;
     }
     const tensao = numOu(await str(c, 'ask.quadro.tensao', {}, String(d0.tensao)), d0.tensao);
     const sistema = yes(await c.keyword(t('ask.quadro.sistema'), { options: [opt('3F', '3F'), opt('2F', '2F'), opt('F+N', 'F+N')], default: d0.sistema })) || d0.sistema;
     const reserva = numOu(await str(c, 'ask.quadro.reserva', {}, String(Math.round(d0.reserva * 100))), d0.reserva * 100) / 100;
-    const local = await str(c, 'ask.quadro.local', {}, d0.local); if (local === null) return;
+    const local = await str(c, 'ask.quadro.local', {}, d0.local);
     const dist = numOu(await str(c, 'ask.quadro.dist', {}, String(d0.dist)), d0.dist);
-    const origem = await str(c, 'ask.quadro.origem', {}, d0.origem || 'GERADOR'); if (origem === null) return;
-    const d = { ...d0, k: 'qd', nome: nome || d0.nome, tensao, sistema: ['3F', '2F', 'F+N'].includes(sistema) ? sistema : d0.sistema, reserva, local: local || d0.local, dist, origem: origem || 'GERADOR' };
+    const origem = await str(c, 'ask.quadro.origem', {}, d0.origem || 'GERADOR');
+    const d = { ...d0, k: 'qd', nome, tensao, sistema: ['3F', '2F', 'F+N'].includes(sistema) ? sistema : d0.sistema, reserva, local, dist, origem };
     delete d.copia;
-    gravar0(doc, id, d);
+    doc.change('BRQUADRO', () => gravar(doc, id, d));
     c.print(t('done.quadro', { nome: d.nome, tensao: d.tensao, sistema: d.sistema }));
-  });
-  const gravar0 = (doc, id, d) => doc.change('BRQUADRO', () => gravar(doc, id, d));
+  };
 
-  cmd('BRPONTO', ['BRP'], async (c) => {
+  // ---- pontos
+
+  /** Lança pontos de um papel; no prompt dá para trocar o tipo, a potência, girar ou marcar blocos existentes. */
+  const lancar = async (c, papel0) => {
     const doc = c.doc;
-    const modo = yes(await c.keyword(t('ask.ponto.modo'), { options: [opt('N', t('opt.novo')), opt('S', t('opt.selecionar'))], default: 'N' }));
-    if (modo !== 'N' && modo !== 'S') return;
-    const pr = yes(await c.keyword(t('ask.ponto.papel'), { options: [opt('L', t('papel.luminaria')), opt('T', t('papel.tomada')), opt('F', t('papel.forca'))], default: { luminaria: 'L', tomada: 'T', forca: 'F' }[ultimo.papel] }));
-    const papel = { L: 'luminaria', T: 'tomada', F: 'forca' }[pr];
-    if (!papel) return;
-    ultimo.papel = papel;
-    const va = numOu(await str(c, 'ask.ponto.va', {}, String(ultimo.va[papel])), ultimo.va[papel]);
-    ultimo.va[papel] = va;
-    const m = projeto(doc);
-    const circ = await str(c, 'ask.ponto.circ', {}, ultimo.circ || proximoCircuito(m)); if (circ === null) return;
-    ultimo.circ = circ;
-    const d = { k: 'pt', papel, va, circ };
-    if (modo === 'S') {
-      const ids = await c.select(t('ask.ponto.sel'));
-      if (!ids?.size) return;
-      let n = 0;
-      doc.change('BRPONTO', () => { for (const id of ids) { const e = doc.entities.get(id); if (e?.type === 'insert') { gravar(doc, id, d); n++; } } });
-      c.print(t('done.ponto', { n, circ, va }));
-      avisaCircuito(c, doc, circ);
-      return;
+    let papel = papel0;
+    if (!papel) {
+      const r = yes(await c.keyword(t('ask.ponto.papel'), { options: [opt('L', t('papel.luminaria')), opt('T', t('papel.tomada')), opt('F', t('papel.forca'))], default: LETRA[ultimo.papel] }));
+      papel = PAPEL_DA_LETRA[r];
+      if (!papel) return;
     }
-    const bloco = biblioteca(doc)[papel === 'forca' ? 'tomada' : papel];
-    if (!bloco || !doc.blocks.has(bloco)) { c.print(t('err.bib.falta', { papel: t('papel.' + papel) })); return; }
-    const { sx, sy } = escalaDe(doc.entities.values(), bloco);
     let rot = 0, n = 0;
     for (;;) {
-      const p = await c.point(t('ask.ponto.onde', { circ }), { none: true, options: [opt('R', t('opt.girar'))] });
-      if (p?.option === 'R') { rot = (rot + Math.PI / 2) % (2 * Math.PI); continue; }
+      ultimo.papel = papel;
+      const va = ultimo.va[papel];
+      const bloco = biblioteca(doc)[papel === 'forca' ? 'tomada' : papel];
+      const temBloco = bloco && doc.blocks.has(bloco);
+      const outros = Object.keys(LETRA).filter((x) => x !== papel).map((x) => opt(LETRA[x], t('papel.' + x)));
+      const p = await c.point(t('ask.ponto.onde', { papel: t('papel.' + papel), va: fmt(va, 0) }), { none: true, options: [opt('P', t('opt.potencia')), ...outros, opt('G', t('opt.girar')), opt('S', t('opt.selecionar'))] });
+      if (p?.option === 'P') { ultimo.va[papel] = numOu(await str(c, 'ask.ponto.va', {}, String(va)), va); continue; }
+      if (p?.option && PAPEL_DA_LETRA[p.option]) { papel = PAPEL_DA_LETRA[p.option]; continue; }
+      if (p?.option === 'G') { rot = (rot + Math.PI / 2) % (2 * Math.PI); continue; }
+      if (p?.option === 'S') {
+        const ids = await c.select(t('ask.ponto.sel'));
+        let k = 0;
+        if (ids?.size) doc.change('BRPONTO', () => { for (const id of ids) { const e = doc.entities.get(id), pd = dados(e); if (e?.type === 'insert' && (!pd || pd.k === 'pt')) { gravar(doc, id, { k: 'pt', papel, va, circ: pd?.circ || '' }); k++; } } });
+        c.print(t('done.marcados', { n: k, papel: t('papel.' + papel), va: fmt(va, 0) }));
+        n += k;
+        continue;
+      }
       if (!p || p.option) break;
-      doc.change('BRPONTO', () => { const ent = doc.add({ type: 'insert', block: bloco, x: p.x, y: p.y, sx, sy, rot }, doc.entities); gravar(doc, ent.id, d); });
+      if (!temBloco) { c.print(t('err.bib.falta', { papel: t('papel.' + papel) })); continue; }
+      const { sx, sy } = escalaDe(doc.entities.values(), bloco);
+      doc.change('BRPONTO', () => { const ent = doc.add({ type: 'insert', block: bloco, x: p.x, y: p.y, sx, sy, rot }, doc.entities); gravar(doc, ent.id, { k: 'pt', papel, va, circ: '' }); });
       n++;
     }
-    if (n) { c.print(t('done.ponto', { n, circ, va })); avisaCircuito(c, doc, circ); }
+    if (n) c.print(t('done.pontos', { n }));
+  };
+  cmd('BRPONTO', ['BRP'], (c) => lancar(c, null));
+  cmd('BRLUZ', ['BRL'], (c) => lancar(c, 'luminaria'));
+  cmd('BRTOMADA', ['BRT'], (c) => lancar(c, 'tomada'));
+  cmd('BRFORCA', ['BRF'], (c) => lancar(c, 'forca'));
+
+  // ---- circuitos
+
+  /** O quadro principal mais perto de um ponto. */
+  const quadroPerto = (m, p) => {
+    let best = null;
+    for (const q of m.quadros.filter((x) => !x.d.copia)) if (!best || manh(q.e, p) < manh(best.e, p)) best = q;
+    return best;
+  };
+
+  /** Cria os circuitos dos pontos soltos (sem circuito ou com um circuito que não existe). → quantos circuitos. */
+  const montarCircuitos = (doc, refazer) => {
+    let m = projeto(doc);
+    if (refazer) {
+      const autos = m.circuitos.filter((c) => c.d.auto);
+      const ids = new Set(autos.map((c) => c.d.id));
+      for (const c of autos) doc.remove(c.id, doc.entities);
+      for (const p of m.pontos) if (ids.has(p.d.circ)) gravar(doc, p.id, { ...p.d, circ: '' });
+      m = projeto(doc);
+    }
+    const soltos = pontosSoltos(m);
+    if (!soltos.length) return 0;
+    const porQuadro = new Map();
+    for (const p of soltos) { const q = quadroPerto(m, p.e); if (!q) continue; if (!porQuadro.has(q)) porQuadro.set(q, []); porQuadro.get(q).push(p); }
+    let prox = ordem(proximoCircuito(m));
+    const conta = {};
+    for (const c of m.circuitos) conta[c.d.tipo] = (conta[c.d.tipo] || 0) + 1;
+    if (!doc.layers.has(CAMADA_DADOS)) doc.addLayer({ name: CAMADA_DADOS, color: 8, plot: false });
+    let n = 0;
+    for (const [q, pts] of porQuadro) {
+      const vfn = (q.d.tensao || 380) / (q.d.sistema === 'F+N' ? 1 : Math.sqrt(3));
+      const grupos = agrupar(pts.map((p) => ({ id: p.id, x: p.e.x, y: p.e.y, papel: p.d.papel, va: p.d.va })), q.e, { ...regras(), vfn });
+      for (const g of grupos) {
+        const id = 'C.' + prox++;
+        conta[g.tipo] = (conta[g.tipo] || 0) + 1;
+        const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null };
+        const ent = doc.add({ type: 'point', x: q.e.x, y: q.e.y, layer: CAMADA_DADOS }, doc.entities);
+        gravar(doc, ent.id, d);
+        for (const pid of g.pontos) { const pe = doc.entities.get(pid); gravar(doc, pid, { ...dados(pe), circ: id }); }
+        n++;
+      }
+    }
+    return n;
+  };
+
+  /** O comprimento (m) de cada circuito, medido do quadro pelos pontos, em ângulo reto. */
+  const distancias = (doc, m) => {
+    const k = metrosPorUnidade(doc.meta.units), out = new Map();
+    for (const c of m.circuitos) {
+      const q = m.quadros.find((x) => x.d.nome === c.d.quadro && !x.d.copia);
+      const pts = m.pontos.filter((p) => p.d.circ === c.d.id).map((p) => p.e);
+      if (q && pts.length) out.set(c.d.id, Math.round(comprimento(q.e, pts) * k * 10) / 10);
+    }
+    return out;
+  };
+
+  cmd('BRDIMENSIONAR', ['BRD'], async (c) => {
+    const doc = c.doc;
+    if (!projeto(doc).quadros.some((q) => !q.d.copia)) { c.print(t('err.sem.quadro')); return; }
+    const temAuto = projeto(doc).circuitos.some((x) => x.d.auto);
+    let refazer = false;
+    if (temAuto) refazer = yes(await c.keyword(t('ask.dim.acao'), { options: [opt('C', t('opt.calcular')), opt('R', t('opt.refazer'))], default: 'C' })) === 'R';
+    let novos = 0;
+    doc.change('BRDIMENSIONAR', () => { novos = montarCircuitos(doc, refazer); });
+    if (novos) c.print(t('done.circuitos', { n: novos }));
+    let m = projeto(doc);
+    for (const q of m.quadros.filter((x) => !x.d.copia)) {
+      let circs = circuitosDoQuadro(m, q.d.nome, distancias(doc, m));
+      if (!circs.length) { c.print(t('aviso.sem.circ', { nome: q.d.nome })); continue; }
+      const fases = balancear(circs);
+      if (fases.size) {
+        doc.change('BRDIMENSIONAR', () => { for (const cc of circs) if (fases.has(cc.id)) { const ent = m.circuitos.find((x) => x.d.id === cc.id); if (ent) gravar(doc, ent.id, { ...ent.d, fases: fases.get(cc.id) }); } });
+        m = projeto(doc);
+        circs = circuitosDoQuadro(m, q.d.nome, distancias(doc, m));
+      }
+      listar(c, calcQuadro(circs, q.d));
+    }
+    const soltos = pontosSoltos(projeto(doc));
+    if (soltos.length) c.print(t('aviso.soltos', { n: soltos.length }));
   });
-  const avisaCircuito = (c, doc, circ) => { if (!projeto(doc).circuitos.some((x) => x.d.id === circ)) c.print(t('aviso.circ.novo', { circ })); };
+
+  const listar = (c, r) => {
+    c.print(t('res.cab', { nome: r.q.nome, tensao: r.q.tensao, sistema: r.q.sistema }));
+    for (const l of r.linhas) {
+      c.print(t('res.linha', { id: l.id, desc: l.desc || '', alim: l.alim, fases: l.fasesTxt || '—', va: fmt(l.va, 0), i: fmt(l.i), dj: l.dj ?? '—', curva: l.curva, cabo: sec(l.secao), isol: l.isol, dist: fmt(l.dist, 1), dv: fmt(l.dv), n: l.pontos ?? 0 }));
+    }
+    c.print(t('res.fases', { r: fmt(r.fases.R, 0), s: fmt(r.fases.S, 0), t: fmt(r.fases.T, 0), bal: fmt(r.balanc * 100, 1) }));
+    c.print(t('res.quadro', { inst: fmt(r.instalada, 0), res: fmt(r.reserva, 0), max: fmt(r.demandaMax, 0), ib: fmt(r.ib), dj: r.djGeral ?? '—', fp: fmt(r.fp) }));
+    const a = r.alimentador;
+    c.print(t('res.alim', { de: a.de, fase: sec(a.fase), neutro: sec(a.neutro), terra: sec(a.terra), dist: fmt(a.dist, 0), dv: fmt(a.dv) }));
+    for (const av of r.avisos) c.print('  ! ' + t('av.' + av.cod, { ...av, dv: fmt(av.dv), i: fmt(av.i) }));
+    if (!r.avisos.length) c.print(t('res.ok'));
+  };
 
   cmd('BRCIRCUITO', ['BRC'], async (c) => {
     const doc = c.doc;
-    let m = projeto(doc);
-    const id = await str(c, 'ask.circ.id', {}, ultimo.circ || proximoCircuito(m)); if (!id) return;
+    const m = projeto(doc);
+    // o circuito: pelo nome, ou clicando num ponto dele
+    const r = await c.entity(t('ask.circ.pick'), { none: true, options: [opt('N', t('opt.nome'))] });
+    let id = '';
+    if (r?.option === 'N' || r === null) id = await str(c, 'ask.circ.id', {}, ultimo.circ || proximoCircuito(m));
+    else if (r) { const pd = dados(doc.entities.get(r.id ?? r)); id = pd?.k === 'pt' ? pd.circ : pd?.k === 'circ' ? pd.id : ''; if (!id) { c.print(t('err.circ.ponto')); return; } }
+    if (!id) return;
     ultimo.circ = id;
     const tem = m.circuitos.find((x) => x.d.id === id);
-    const q = quadroDe(m, tem?.d.quadro);
-    const d0 = { ...CIRCUITO_PADRAO, quadro: q?.d.nome || '', ...(tem?.d || {}) };
+    const q = tem ? m.quadros.find((x) => x.d.nome === tem.d.quadro) : m.quadros.find((x) => !x.d.copia);
     const pontos = m.pontos.filter((p) => p.d.circ === id);
+    const d0 = { ...CIRCUITO_PADRAO, quadro: q?.d.nome || '', ...(tem?.d || {}) };
     if (!tem && pontos.length) { const papeis = new Set(pontos.map((p) => p.d.papel)); if (papeis.size === 1) d0.tipo = TIPO_DO_PAPEL[[...papeis][0]] || d0.tipo; }
-    const desc = await str(c, 'ask.circ.desc', {}, d0.desc || descPadrao(d0.tipo, id)); if (desc === null) return;
+    c.print(t('circ.atual', { id, n: pontos.length, va: fmt(pontos.reduce((a, p) => a + (Number(p.d.va) || 0), 0), 0) }));
+    const desc = (await str(c, 'ask.circ.desc', {}, d0.desc || t('desc.' + d0.tipo))).toUpperCase();
     const tipo = { I: 'iluminacao', T: 'tomada', F: 'forca', Q: 'quadro' }[yes(await c.keyword(t('ask.circ.tipo'), { options: [opt('I', t('tipo.iluminacao')), opt('T', t('tipo.tomada')), opt('F', t('tipo.forca')), opt('Q', t('tipo.quadro'))], default: { iluminacao: 'I', tomada: 'T', forca: 'F', quadro: 'Q' }[d0.tipo] }))] || d0.tipo;
     const alim = { 1: 'F+N+T', 2: '2F+T', 3: '3F+T' }[yes(await c.keyword(t('ask.circ.alim'), { options: [opt('1', 'F+N+T'), opt('2', '2F+T'), opt('3', '3F+T')], default: { 'F+N+T': '1', '2F+T': '2', '3F+T': '3' }[d0.alim] || '1' }))] || d0.alim;
     const fv = await str(c, 'ask.circ.fases', {}, alim === '3F+T' ? 'RST' : d0.fases || t('auto'));
-    const fases = fv === t('auto') || /^a(uto)?$/i.test(fv) ? '' : fv;
+    const fases = fv === t('auto') || /^a(uto)?$/i.test(fv) ? '' : fv.toUpperCase();
     const isol = yes(await c.keyword(t('ask.circ.isol'), { options: [opt('PVC', 'PVC'), opt('EPR', 'EPR')], default: d0.isol })) || d0.isol;
     const va = pontos.length ? null : numOu(await str(c, 'ask.circ.va', {}, String(d0.va ?? 0)), d0.va ?? 0);
     const djMan = await manual(c, 'ask.circ.dj', d0.djMan);
@@ -150,59 +298,33 @@ export function activate(api) {
     const distMan = await manual(c, 'ask.circ.dist', d0.distMan);
     const drv = await str(c, 'ask.circ.dr', {}, d0.dr || t('nenhum'));
     const dr = !drv || drv === t('nenhum') || /^n(enhum)?$/i.test(drv) ? null : drv.toUpperCase();
-    const d = { ...d0, k: 'circ', id, desc, tipo, alim, fases: String(fases).toUpperCase(), isol: isol === 'EPR' ? 'EPR' : 'PVC', ...(va != null ? { va } : {}), djMan, caboMan, distMan, dr };
-    let at = null;
-    if (!tem) {
-      const base = q?.e;
-      if (base) at = { x: base.x, y: base.y };
-      else { const p = await c.point(t('ask.circ.onde')); if (!p || p.option) return; at = p; }
-    }
+    const d = { ...d0, k: 'circ', auto: false, id, desc, tipo, alim, fases, isol: isol === 'EPR' ? 'EPR' : 'PVC', ...(va != null ? { va } : {}), djMan, caboMan, distMan, dr };
     doc.change('BRCIRCUITO', () => {
       if (tem) { gravar(doc, tem.id, d); return; }
       if (!doc.layers.has(CAMADA_DADOS)) doc.addLayer({ name: CAMADA_DADOS, color: 8, plot: false });
+      const at = q?.e || { x: 0, y: 0 };
       const ent = doc.add({ type: 'point', x: at.x, y: at.y, layer: CAMADA_DADOS }, doc.entities);
       gravar(doc, ent.id, d);
     });
     c.print(t(tem ? 'done.circ.editado' : 'done.circ.novo', { id, n: pontos.length }));
-    const r = yes(await c.keyword(t('ask.circ.atribuir'), { options: [opt('A', t('opt.atribuir')), opt('N', t('opt.nao'))], default: pontos.length ? 'N' : 'A' }));
-    if (r !== 'A') return;
+  });
+
+  // mover pontos para outro circuito: BRC não muda pontos; BRMOVER põe os selecionados num circuito
+  cmd('BRMOVER', [], async (c) => {
+    const doc = c.doc;
     const ids = await c.select(t('ask.ponto.sel'));
     if (!ids?.size) return;
+    const id = await str(c, 'ask.mover.para', {}, ultimo.circ || proximoCircuito(projeto(doc)));
+    if (!id) return;
+    ultimo.circ = id;
     let n = 0;
-    doc.change('BRCIRCUITO', () => { for (const pid of ids) { const e = doc.entities.get(pid), pd = dados(e); if (e?.type === 'insert') { gravar(doc, pid, { k: 'pt', papel: pd?.k === 'pt' ? pd.papel : papelDoTipo(tipo), va: pd?.k === 'pt' ? pd.va : VA_PADRAO[papelDoTipo(tipo)], circ: id }); n++; } } });
-    c.print(t('done.ponto', { n, circ: id, va: '' }));
-  });
-  const papelDoTipo = (tipo) => ({ iluminacao: 'luminaria', tomada: 'tomada' }[tipo] || 'forca');
-  const descPadrao = (tipo, id) => t('desc.' + tipo, { id });
-
-  cmd('BRDIMENSIONAR', ['BRD'], async (c) => {
-    const doc = c.doc;
-    let m = projeto(doc);
-    const principais = m.quadros.filter((q) => !q.d.copia);
-    if (!principais.length) { c.print(t('err.sem.quadro')); return; }
-    for (const q of principais) {
-      let circs = circuitosDoQuadro(m, q.d.nome);
-      if (!circs.length) { c.print(t('aviso.sem.circ', { nome: q.d.nome })); continue; }
-      const novas = balancear(circs);
-      if (novas.size) {
-        doc.change('BRDIMENSIONAR', () => { for (const cc of circs) if (novas.has(cc.id)) { const ent = m.circuitos.find((x) => x.d.id === cc.id); if (ent) gravar(doc, ent.id, { ...ent.d, fases: novas.get(cc.id) }); } });
-        c.print(t('done.balancear', { n: novas.size }));
-        m = projeto(doc);
-        circs = circuitosDoQuadro(m, q.d.nome);
-      }
-      const r = calcQuadro(circs, q.d);
-      c.print(t('res.cab', { nome: q.d.nome, tensao: r.q.tensao, sistema: r.q.sistema }));
-      for (const l of r.linhas) {
-        c.print(t('res.linha', { id: l.id, desc: l.desc || '', alim: l.alim, fases: l.fasesTxt || '—', va: fmt(l.va, 0), i: fmt(l.i), dj: l.dj ?? '—', curva: l.curva, cabo: sec(l.secao), isol: l.isol, dv: fmt(l.dv), n: l.pontos ?? 0 }));
-      }
-      c.print(t('res.fases', { r: fmt(r.fases.R, 0), s: fmt(r.fases.S, 0), t: fmt(r.fases.T, 0), bal: fmt(r.balanc * 100, 1) }));
-      c.print(t('res.quadro', { inst: fmt(r.instalada, 0), res: fmt(r.reserva, 0), max: fmt(r.demandaMax, 0), ib: fmt(r.ib), dj: r.djGeral ?? '—', fp: fmt(r.fp) }));
-      const a = r.alimentador;
-      c.print(t('res.alim', { de: a.de, fase: sec(a.fase), neutro: sec(a.neutro), terra: sec(a.terra), dist: fmt(a.dist, 0), dv: fmt(a.dv) }));
-      for (const av of r.avisos) c.print('  ! ' + t('av.' + av.cod, { ...av, dv: fmt(av.dv), i: fmt(av.i) }));
-      if (!r.avisos.length) c.print(t('res.ok'));
-    }
-    const soltos = pontosSoltos(m);
-    if (soltos.length) c.print(t('aviso.soltos', { n: soltos.length }));
+    doc.change('BRMOVER', () => {
+      const m = projeto(doc);
+      const alvo = m.circuitos.find((x) => x.d.id === id);
+      if (alvo?.d.auto) gravar(doc, alvo.id, { ...alvo.d, auto: false });   // mexido à mão: Refazer não desfaz
+      for (const pid of ids) { const pd = dados(doc.entities.get(pid)); if (pd?.k === 'pt') { gravar(doc, pid, { ...pd, circ: id }); n++; } }
+    });
+    c.print(t('done.mover', { n, circ: id }));
+    if (!projeto(doc).circuitos.some((x) => x.d.id === id)) c.print(t('aviso.circ.novo', { circ: id }));
   });
 }
