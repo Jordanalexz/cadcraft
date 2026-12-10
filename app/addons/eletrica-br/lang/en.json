@@ -109,5 +109,9 @@
   "ask.modelo.nome": "Block name",
   "err.modelo.insert": "That is not a block (insert).",
   "done.modelo": "{papel} model: {nome}, scale {esc} (block, scale and layer copied).",
-  "aviso.sem.modelo": "There is no {papel} model in this drawing yet."
+  "aviso.sem.modelo": "There is no {papel} model in this drawing yet.",
+  "done.rotas": "{n} route(s) drawn from the panel.",
+  "done.rotulos": "{n} C.x #size label(s) on the points.",
+  "aviso.sem.rotulo": "No label block (E-ROTA DE CABOS) in the library: the points have no labels. Pick one in BRBIBLIOTECA.",
+  "cmd.brrota.help": "Draws every circuit's route again, from the panel through its points (a route tidied by hand is redrawn)."
 }
