@@ -109,6 +109,19 @@ ok(b.get('a') === 'R' && b.get('b') === 'S' && b.get('c') === 'T' && b.get('d') 
     const { sugerirBiblioteca } = await import('../lib/modelo.js');
     const sug = sugerirBiblioteca(doc.entities.values(), doc.blocks);
     ok(sug.quadro?.bloco === '*U64' && sug.quadro.nome === 'E-QUADRO' && sug.quadro.sx === 0.7 && sug.tomada?.bloco === 'E-PF-MONO' && sug.tomada.sx === 0.8 && !sug.luminaria, 'sugestão: o quadro é o E-QUADRO usado na planta (não o invólucro QUADRO NOVO); tomada E-PF-MONO a 0,8; luminária sem nome reconhecível fica sem modelo', JSON.stringify(sug));
+    // o `iluminação` da Extratech desenha o símbolo 481 unidades longe da base: o ponto novo tem de cair onde se clicou
+    const { modeloDe, insertDoModelo, posicao } = await import('../lib/modelo.js');
+    const ex = { type: 'insert', block: 'iluminação', x: -310, y: 80, sx: 0.8, sy: 0.8, rot: 0 };
+    const mod = modeloDe(ex, doc.blocks);
+    ok(near(mod.desloc?.x, 384.8, 1e-6) && near(mod.desloc?.y, 77.6, 1e-6) && !modeloDe({ type: 'insert', block: 'E-PF-MONO', x: 5, y: 5, sx: 0.8, sy: 0.8 }, doc.blocks).desloc, 'bloco invólucro: o modelo guarda o deslocamento do símbolo; bloco comum não', JSON.stringify(mod.desloc));
+    for (const giro of [0, Math.PI / 2]) {
+      const novo = insertDoModelo(mod, { x: 95, y: 155 }, giro);
+      const p = posicao(novo, doc.blocks);
+      ok(near(p.x, 95, 1e-6) && near(p.y, 155, 1e-6), 'o símbolo novo aparece onde se clicou (giro ' + giro.toFixed(2) + ')', JSON.stringify([novo.x, novo.y, p]));
+    }
+    const semDesloc = { ...mod }; delete semDesloc.desloc;   // modelo gravado antes do campo desloc
+    const p2 = posicao(insertDoModelo(semDesloc, { x: 95, y: 155 }, 0, doc.blocks), doc.blocks);
+    ok(near(p2.x, 95, 1e-6) && near(p2.y, 155, 1e-6), 'modelo antigo, sem desloc: calcula na hora', JSON.stringify(p2));
   }
   const dados = (e) => started.kinds.getData('eletrica-br', e);
   const de = (k) => doc.all().filter((e) => dados(e)?.k === k);
