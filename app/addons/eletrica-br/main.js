@@ -14,11 +14,12 @@
  *                        por circuito, os pontos mais próximos juntos), mede o comprimento, distribui as fases e lista o quadro
  *   BRCIRCUITO (BRC)     detalha um circuito: descrição, tipo, alimentação, fases, isolação, DR, valores manuais; um circuito
  *                        editado deixa de ser automático (Refazer não mexe nele)
- *   BRBIBLIOTECA (BRB)   que bloco faz cada papel; sugere pelos nomes dos blocos da Extratech
+ *   BRBIBLIOTECA (BRB)   o modelo de cada papel: um insert já desenhado na planta (bloco, escala, camada), sugerido pelos
+ *                        nomes dos blocos da Extratech; fica gravado no desenho (as cópias *U… mudam de nome de um DWG a outro)
  *   BRREGRAS             corrente máxima por circuito e o limite do circuito exclusivo
  */
 import { setT, t } from './lib/text.js';
-import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, escalaDe, ordem, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
+import { ler, circuitosDoQuadro, pontosSoltos, proximoCircuito, sugerirBiblioteca, modeloDe, insertDoModelo, ordem, PAPEIS, CAMADA_DADOS } from './lib/modelo.js';
 import { quadro as calcQuadro, balancear } from './lib/dimensionamento.js';
 import { agrupar, comprimento, metrosPorUnidade, REGRAS_PADRAO } from './lib/auto.js';
 import { QUADRO_PADRAO, CIRCUITO_PADRAO } from './lib/tabelas.js';
@@ -38,8 +39,42 @@ export function activate(api) {
   const ultimo = { circ: '', papel: 'tomada', va: { ...VA_PADRAO } };
   const regras = () => ({ ...REGRAS_PADRAO, ...(api.storage.get('regras') || {}) });
 
-  /** A biblioteca: o que a pessoa escolheu (guardado no navegador), sobre as sugestões pelos nomes de bloco do desenho. */
-  const biblioteca = (doc) => ({ ...sugerirBiblioteca(doc.blocks.keys()), ...(api.storage.get('biblioteca') || {}) });
+  // ---- a biblioteca: os modelos escolhidos (um POINT {k:'bib'} na camada _BR-DADOS) sobre as sugestões pelo que está na planta
+  const bibSalva = (doc) => { for (const e of doc.entities.values()) { const d = e.xd ? dados(e) : null; if (d?.k === 'bib') return { id: e.id, papeis: d.papeis || {} }; } return null; };
+  const biblioteca = (doc) => {
+    const out = { ...sugerirBiblioteca(doc.entities.values(), doc.blocks), ...(bibSalva(doc)?.papeis || {}) };
+    for (const k of Object.keys(out)) if (!doc.blocks.has(out[k].bloco)) delete out[k];
+    return out;
+  };
+  const camadaDados = (doc) => { if (!doc.layers.has(CAMADA_DADOS)) doc.addLayer({ name: CAMADA_DADOS, color: 8, plot: false }); };
+  const gravarBib = (doc, papel, m) => {
+    const tem = bibSalva(doc);
+    const papeis = { ...(tem?.papeis || {}), [papel]: m };
+    if (tem) { gravar(doc, tem.id, { k: 'bib', papeis }); return; }
+    camadaDados(doc);
+    const ent = doc.add({ type: 'point', x: 0, y: 0, layer: CAMADA_DADOS }, doc.entities);
+    gravar(doc, ent.id, { k: 'bib', papeis });
+  };
+  /** Pede um exemplo do papel: clique num bloco já desenhado (ou N para digitar o nome do bloco). → modelo ou null. */
+  const escolherModelo = async (c, papel) => {
+    const doc = c.doc;
+    const r = await c.entity(t('ask.modelo', { papel: t('papel.' + papel) }), { none: true, options: [opt('N', t('opt.nome'))] });
+    let m = null;
+    if (r?.option === 'N') {
+      const nome = await str(c, 'ask.modelo.nome', {}, '');
+      if (nome && doc.blocks.has(nome)) m = { bloco: nome, nome, sx: 1, sy: 1, rot: 0, layer: undefined, color: null };
+      else if (nome) c.print(t('err.bloco', { bloco: nome }));
+    } else if (r) {
+      const e = doc.entities.get(r.id ?? r);
+      if (e?.type === 'insert') m = modeloDe(e, doc.blocks); else c.print(t('err.modelo.insert'));
+    }
+    if (!m) return null;
+    doc.change('BRBIBLIOTECA', () => gravarBib(doc, papel, m));
+    c.print(t('done.modelo', { papel: t('papel.' + papel), nome: m.nome, esc: fmt(Math.abs(m.sx), 3) }));
+    return m;
+  };
+  /** O modelo de um papel; sem nenhum, pede um exemplo na hora. */
+  const modeloPara = async (c, papel) => biblioteca(c.doc)[papel] || (c.print(t('aviso.sem.modelo', { papel: t('papel.' + papel) })), await escolherModelo(c, papel));
   // Enter vazio num prompt de texto devolve '' (o motor não aplica o padrão sozinho); Esc cancela o comando inteiro
   const str = async (c, key, vars, def) => { const v = String((await c.string(t(key, vars), def ? { default: def } : {})) ?? '').trim(); return v === '' ? (def ?? '') : v; };
   /** Um valor manual: Enter mantém o atual, A volta ao automático (null), um número troca. */
@@ -53,21 +88,15 @@ export function activate(api) {
 
   cmd('BRBIBLIOTECA', ['BRB'], async (c) => {
     const doc = c.doc;
-    const sug = sugerirBiblioteca(doc.blocks.keys());
-    const atual = biblioteca(doc);
-    for (const papel of Object.keys(PAPEIS)) c.print(t('bib.linha', { papel: t('papel.' + papel), bloco: atual[papel] || t('bib.nenhum') }));
-    const r = yes(await c.keyword(t('ask.bib.acao'), { options: [opt('A', t('opt.aceitar')), opt('E', t('opt.editar'))], default: 'A' }));
-    if (r !== 'A' && r !== 'E') return;
-    const out = { ...atual };
-    if (r === 'E') {
-      for (const papel of Object.keys(PAPEIS)) {
-        const v = await str(c, 'ask.bib.papel', { papel: t('papel.' + papel) }, atual[papel] || sug[papel] || '');
-        if (v && !doc.blocks.has(v)) { c.print(t('err.bloco', { bloco: v })); continue; }
-        if (v) out[papel] = v; else delete out[papel];
-      }
+    const papeis = Object.keys(PAPEIS);
+    for (;;) {
+      const atual = biblioteca(doc);
+      papeis.forEach((papel, i) => { const m = atual[papel]; c.print(t('bib.linha', { n: i + 1, papel: t('papel.' + papel), bloco: m ? m.nome + (m.bloco !== m.nome ? ' (' + m.bloco + ')' : '') + ' · ' + t('bib.escala') + ' ' + fmt(Math.abs(m.sx), 3) : t('bib.nenhum') })); });
+      const r = yes(await c.keyword(t('ask.bib.qual'), { options: papeis.map((p, i) => opt(String(i + 1), t('papel.' + p))), none: true }));
+      const papel = papeis[Number(r) - 1];
+      if (!papel) return;
+      await escolherModelo(c, papel);
     }
-    api.storage.set('biblioteca', out);
-    c.print(t('done.bib', { n: Object.keys(out).length }));
   });
 
   cmd('BRREGRAS', [], async (c) => {
@@ -82,14 +111,10 @@ export function activate(api) {
 
   cmd('BRQUADRO', ['BRQ'], async (c) => {
     const doc = c.doc;
-    const bloco = biblioteca(doc).quadro;
-    const temBloco = bloco && doc.blocks.has(bloco);
-    if (!temBloco) c.print(t('err.bib.falta', { papel: t('papel.quadro') }));
     let rot = 0;
+    const mod = await modeloPara(c, 'quadro');
     for (;;) {
-      const p = temBloco
-        ? await c.point(t('ask.quadro.onde'), { options: [opt('G', t('opt.girar')), opt('E', t('opt.editar'))] })
-        : { option: 'E' };
+      const p = mod ? await c.point(t('ask.quadro.onde'), { options: [opt('G', t('opt.girar')), opt('E', t('opt.editar'))] }) : { option: 'E' };
       if (p?.option === 'G') { rot = (rot + Math.PI / 2) % (2 * Math.PI); continue; }
       if (p?.option === 'E') { await editarQuadro(c); return; }
       if (!p) return;
@@ -98,9 +123,8 @@ export function activate(api) {
       const def = !nomes.has('QDG') ? 'QDG' : 'QD' + (m.quadros.filter((q) => !q.d.copia).length + 1);
       const nome = (await str(c, 'ask.quadro.nome', {}, def)).toUpperCase();
       const copia = nomes.has(nome);
-      const { sx, sy } = escalaDe(doc.entities.values(), bloco);
       const d = copia ? { k: 'qd', nome, copia: true } : { ...QUADRO_PADRAO, k: 'qd', nome };
-      doc.change('BRQUADRO', () => { const ent = doc.add({ type: 'insert', block: bloco, x: p.x, y: p.y, sx, sy, rot }, doc.entities); gravar(doc, ent.id, d); });
+      doc.change('BRQUADRO', () => { const ent = doc.add(insertDoModelo(mod, p, rot), doc.entities); gravar(doc, ent.id, d); });
       c.print(t(copia ? 'done.quadro.copia' : 'done.quadro.posto', { nome, tensao: d.tensao, sistema: d.sistema }));
       return;
     }
@@ -149,8 +173,8 @@ export function activate(api) {
     for (;;) {
       ultimo.papel = papel;
       const va = ultimo.va[papel];
-      const bloco = biblioteca(doc)[papel === 'forca' ? 'tomada' : papel];
-      const temBloco = bloco && doc.blocks.has(bloco);
+      const mod = await modeloPara(c, papel === 'forca' ? 'tomada' : papel);
+      if (!mod) return;
       const outros = Object.keys(LETRA).filter((x) => x !== papel).map((x) => opt(LETRA[x], t('papel.' + x)));
       const p = await c.point(t('ask.ponto.onde', { papel: t('papel.' + papel), va: fmt(va, 0) }), { none: true, options: [opt('P', t('opt.potencia')), ...outros, opt('G', t('opt.girar')), opt('S', t('opt.selecionar'))] });
       if (p?.option === 'P') { ultimo.va[papel] = numOu(await str(c, 'ask.ponto.va', {}, String(va)), va); continue; }
@@ -165,9 +189,7 @@ export function activate(api) {
         continue;
       }
       if (!p || p.option) break;
-      if (!temBloco) { c.print(t('err.bib.falta', { papel: t('papel.' + papel) })); continue; }
-      const { sx, sy } = escalaDe(doc.entities.values(), bloco);
-      doc.change('BRPONTO', () => { const ent = doc.add({ type: 'insert', block: bloco, x: p.x, y: p.y, sx, sy, rot }, doc.entities); gravar(doc, ent.id, { k: 'pt', papel, va, circ: '' }); });
+      doc.change('BRPONTO', () => { const ent = doc.add(insertDoModelo(mod, p, rot), doc.entities); gravar(doc, ent.id, { k: 'pt', papel, va, circ: '' }); });
       n++;
     }
     if (n) c.print(t('done.pontos', { n }));
@@ -203,7 +225,7 @@ export function activate(api) {
     let prox = ordem(proximoCircuito(m));
     const conta = {};
     for (const c of m.circuitos) conta[c.d.tipo] = (conta[c.d.tipo] || 0) + 1;
-    if (!doc.layers.has(CAMADA_DADOS)) doc.addLayer({ name: CAMADA_DADOS, color: 8, plot: false });
+    camadaDados(doc);
     let n = 0;
     for (const [q, pts] of porQuadro) {
       const vfn = (q.d.tensao || 380) / (q.d.sistema === 'F+N' ? 1 : Math.sqrt(3));
@@ -301,7 +323,7 @@ export function activate(api) {
     const d = { ...d0, k: 'circ', auto: false, id, desc, tipo, alim, fases, isol: isol === 'EPR' ? 'EPR' : 'PVC', ...(va != null ? { va } : {}), djMan, caboMan, distMan, dr };
     doc.change('BRCIRCUITO', () => {
       if (tem) { gravar(doc, tem.id, d); return; }
-      if (!doc.layers.has(CAMADA_DADOS)) doc.addLayer({ name: CAMADA_DADOS, color: 8, plot: false });
+      camadaDados(doc);
       const at = q?.e || { x: 0, y: 0 };
       const ent = doc.add({ type: 'point', x: at.x, y: at.y, layer: CAMADA_DADOS }, doc.entities);
       gravar(doc, ent.id, d);
