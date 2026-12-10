@@ -422,8 +422,21 @@ function buildModelParts(model, records, ctx, buildErrors) {
   // layout block); readers number them. Matching the ODA File Converter's DXF: the number is the record's
   // position in the BLOCK_CONTROL entry list, null entries skipped (the active paper space keeps "*Paper_Space").
   { try {
-    const c = get(num(H.BLOCK_CONTROL_OBJECT));
-    const psH = num(H.BLOCK_RECORD_PAPER_SPACE), msH = num(H.BLOCK_RECORD_MODEL_SPACE);
+    // Recuperação (sem cabeçalho: os objetos foram achados por varredura): sem BLOCK_CONTROL_OBJECT, a lista é o próprio
+    // objeto BLOCK_CONTROL, e os espaços do modelo e do papel ativo são os dois registros que ele lista depois das entradas
+    // contadas (20.4.51). Antes nada era numerado: todo bloco anônimo ficava "*U" e toda referência a um deles desenhava o
+    // mesmo bloco (um DWG R2018 grande cujo mapa de seções não foi lido).
+    let c = get(num(H.BLOCK_CONTROL_OBJECT));
+    if (!c) for (const r of records.values()) if (r.type === 'BLOCK_CONTROL') { c = r; break; }
+    let psH = num(H.BLOCK_RECORD_PAPER_SPACE), msH = num(H.BLOCK_RECORD_MODEL_SPACE);
+    if ((!psH || !msH) && c && c._h.entries && Number.isFinite(c.count)) {
+      for (const h of c._h.entries.slice(c.count)) {
+        const r = get(h);
+        if (!r || r.type !== 'BLOCK_HEADER') continue;
+        if (!msH && /^\*Model_Space$/i.test(r.name)) msH = h;
+        else if (!psH && /^\*Paper_Space$/i.test(r.name)) psH = h;
+      }
+    }
     const list = c && c._h.entries ? c._h.entries : [];
     let i = -1;
     list.forEach((h) => {
@@ -433,6 +446,15 @@ function buildModelParts(model, records, ctx, buildErrors) {
       if (!r || r.type !== 'BLOCK_HEADER' || h === psH || h === msH) return;
       if (/^\*[A-Za-z]$/.test(r.name) || /^\*Paper_Space$/i.test(r.name)) { r._storedName = r.name; r.name = r.name + i; }
     });
+    // registros que a lista não traz (uma lista danificada): um número que nenhum outro bloco usa, para dois não terem o mesmo nome
+    const used = new Set();
+    for (const r of records.values()) if (r.type === 'BLOCK_HEADER' && r.name) used.add(String(r.name).toUpperCase());
+    let n = i + 1;
+    for (const [h, r] of records) {
+      if (r.type !== 'BLOCK_HEADER' || h === psH || h === msH || !/^\*[A-Za-z]$/.test(r.name || '')) continue;
+      while (used.has((r.name + n).toUpperCase())) n++;
+      r._storedName = r.name; r.name = r.name + n; used.add(r.name.toUpperCase()); n++;
+    }
   } catch (err) { fail('BLOCK_CONTROL', err); } }
   const xdataOf = (rec) => {
     if (!rec._eed) return undefined;
