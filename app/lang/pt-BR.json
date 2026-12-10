@@ -13344,5 +13344,16 @@
   "tstyle.fontpick.local.refused": "As fontes do seu computador não foram compartilhadas. As fontes comuns continuam aqui, e Outra... aceita qualquer nome.",
   "tstyle.fontpick.other": "Outra...",
   "tstyle.fontpick.other.label": "Nome da fonte",
-  "tstyle.fontpick.other.hint": "Digite um nome de fonte e pressione Enter"
+  "tstyle.fontpick.other.hint": "Digite um nome de fonte e pressione Enter",
+  "layoutops.pagesetup": "Configurar página…",
+  "layoutops.plot": "Plotar…",
+  "plot.area.layout": "A folha inteira (layout)",
+  "plot.sheet.part": "Escala {scale} da folha.",
+  "plot.sheet.part.toobig": "Escala {scale} da folha: a área passa do papel e sai cortada.",
+  "pagesetup.paper.new": "Novo tamanho…",
+  "pagesetup.paper.margin": "margem",
+  "pagesetup.paper.save": "Salvar papel",
+  "pagesetup.paper.save.title": "Guarda o tamanho no desenho e neste computador, para usar nos próximos desenhos",
+  "pagesetup.pick": "Selecionar <",
+  "pagesetup.pick.title": "Escolher a janela clicando em dois cantos no desenho"
 }

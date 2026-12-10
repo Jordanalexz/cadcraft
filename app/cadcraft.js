@@ -532,7 +532,7 @@ function init(root) {
     libraryPlaced: (item) => lib.placed(item),
     openLibrary: (o) => { if (libraryOn) lib.open(o); else print(t('lib.edition.off')); },
     /** The model area on screen (for plotting "what is on screen"), when the model is open. */
-    viewExtents: () => (doc.inModel ? { minX: view.toWorld(0, view.h).x, minY: view.toWorld(0, view.h).y, maxX: view.toWorld(view.w, 0).x, maxY: view.toWorld(view.w, 0).y } : null),
+    viewExtents: (sheet = false) => (doc.inModel || sheet ? {   // sheet: a folha na tela (plotar "o que está na tela" de uma folha) minX: view.toWorld(0, view.h).x, minY: view.toWorld(0, view.h).y, maxX: view.toWorld(view.w, 0).x, maxY: view.toWorld(view.w, 0).y } : null),
     // the 3D tab (ws3d.js, loaded the first time it opens; commands3d.js): the workspace while it shows, opening it, downloads
     ws3d: null,
     open3d,

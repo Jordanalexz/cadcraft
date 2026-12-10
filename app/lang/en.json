@@ -13783,5 +13783,16 @@
   "tstyle.fontpick.local.refused": "Your computer's fonts were not shared. The common fonts are still here, and Other... takes any name.",
   "tstyle.fontpick.other": "Other...",
   "tstyle.fontpick.other.label": "Font name",
-  "tstyle.fontpick.other.hint": "Type a font name, press Enter"
+  "tstyle.fontpick.other.hint": "Type a font name, press Enter",
+  "layoutops.pagesetup": "Page setup…",
+  "layoutops.plot": "Plot…",
+  "plot.area.layout": "The whole sheet (layout)",
+  "plot.sheet.part": "Sheet scale {scale}.",
+  "plot.sheet.part.toobig": "Sheet scale {scale}: the area is larger than the paper and is cut off.",
+  "pagesetup.paper.new": "New size…",
+  "pagesetup.paper.margin": "margin",
+  "pagesetup.paper.save": "Save paper",
+  "pagesetup.paper.save.title": "Keeps the size in the drawing and on this computer, for the next drawings",
+  "pagesetup.pick": "Pick <",
+  "pagesetup.pick.title": "Choose the window by clicking two corners in the drawing"
 }
