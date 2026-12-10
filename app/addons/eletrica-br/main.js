@@ -246,7 +246,7 @@ export function activate(api) {
       for (const g of grupos) {
         const id = 'C.' + prox++;
         conta[g.tipo] = (conta[g.tipo] || 0) + 1;
-        const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null, dr: g.tipo === 'tomada' ? 'DR1' : null };
+        const d = { ...CIRCUITO_PADRAO, k: 'circ', auto: true, quadro: q.d.nome, id, desc: t('desc.' + g.tipo) + ' ' + conta[g.tipo], tipo: g.tipo, fases: '', djMan: null, caboMan: null, distMan: null, dr: g.tipo === 'tomada' };
         const ent = doc.add({ type: 'point', x: q.p.x, y: q.p.y, layer: CAMADA_DADOS }, doc.entities);
         gravar(doc, ent.id, d);
         for (const pid of g.pontos) { const pe = doc.entities.get(pid); gravar(doc, pid, { ...dados(pe), circ: id }); }
@@ -391,24 +391,28 @@ export function activate(api) {
     const { q, res } = r, map = L.entities;
     const circ = [...map.values()].filter((e) => e.type === 'insert' && nomeDe(doc.blocks, e.block) === 'CIRCUITO');
     const est = (s) => circ.filter((e) => e.dyn?.state === s);
-    const fileira = [...est('DJ'), ...est('DR_H')];
+    const fileira = [...est('DJ'), ...est('DR_H'), ...est('DJ+DR')];
     const modDJ = est('DJ').find((e) => dados(e)?.k !== 'ger') || est('DJ')[0], modDR = est('DR_H').find((e) => dados(e)?.k !== 'ger') || est('DR_H')[0];
-    if (!modDJ) { c.print(t('err.unif.modelo')); return; }
+    const modDJDR = est('DJ+DR')[0] || null;
+    if (!modDJ && !modDJDR) { c.print(t('err.unif.modelo')); return; }
     const g0 = fileira.map((e) => dados(e)).find((d) => d?.k === 'ger' && d.parte === 'unifilar' && d.x0 != null);
     const x0 = g0 ? g0.x0 : Math.min(...fileira.map((e) => e.x));
     const passo = g0 ? g0.passo : passoDe(fileira.map((e) => e.x));
-    const pos = posicoes(res.linhas, q.d.sistema);
+    const pos = posicoes(res.linhas, q.d.sistema, res.djGeral);
     let semDR = 0;
     doc.change('BRUNIFILAR', () => {
-      const mDJ = copiaDe(modDJ), mDR = modDR ? copiaDe(modDR) : null;
+      const mDJ = copiaDe(modDJ || modDJDR), mDR = modDR ? copiaDe(modDR) : null, mDJDR = modDJDR ? copiaDe(modDJDR) : null;
       for (const e of fileira) doc.remove(e.id, map);
       pos.forEach((p, i) => {
-        const mod = p.k === 'dj' ? mDJ : mDR;
+        const mod = p.k === 'dj' ? (p.dr && mDJDR ? mDJDR : mDJ) : mDR;
         if (!mod) { semDR++; return; }
         const e = { ...JSON.parse(JSON.stringify(mod)), x: x0 + i * passo, y: mDJ.y };
-        e.attrs = { ...(e.attrs || {}), ...(p.k === 'dj' ? attrsCircuito(p.linha) : { IN_DR_H: p.in + 'A', POLOS_DR_H: p.polos }) };
+        e.attrs = { ...(e.attrs || {}), ...(p.k === 'dj' ? attrsCircuito(p.linha, p.dr) : { IN_DR_H: p.in + 'A', POLOS_DR_H: p.polos }) };
         const ent = doc.add(e, map);
         gravarEm(doc, map, ent.id, { k: 'ger', parte: 'unifilar', quadro: q.d.nome, ...(p.k === 'dj' ? { circ: p.linha.id } : { dr: p.nome }), x0, passo });
+        // o estado certo quando o modelo copiado é de outro (DR próprio sem um DJ+DR na prancha, ou o contrário)
+        const quer = p.k === 'dj' ? (p.dr ? 'DJ+DR' : 'DJ') : null;
+        if (quer && e.dyn?.state !== quer) { try { if (setVisibility(doc, ent.id, quer, map)?.error && p.dr) semDR++; } catch { if (p.dr) semDR++; } }
       });
       for (const e of [...map.values()]) {
         if (e.type === 'insert' && nomeDe(doc.blocks, e.block) === 'CIRCUITO' && e.dyn?.state === 'DJ_H') {
@@ -508,8 +512,7 @@ export function activate(api) {
     const djMan = await manual(c, 'ask.circ.dj', d0.djMan);
     const caboMan = await manual(c, 'ask.circ.cabo', d0.caboMan);
     const distMan = await manual(c, 'ask.circ.dist', d0.distMan);
-    const drv = await str(c, 'ask.circ.dr', {}, d0.dr || t('nenhum'));
-    const dr = !drv || drv === t('nenhum') || /^n(enhum)?$/i.test(drv) ? null : drv.toUpperCase();
+    const dr = yes(await c.keyword(t('ask.circ.dr'), { options: [opt('S', t('sim')), opt('N', t('nao'))], default: d0.dr ? 'S' : 'N' })) === 'S';
     const d = { ...d0, k: 'circ', auto: false, id, desc, tipo, alim, fases, isol: isol === 'EPR' ? 'EPR' : 'PVC', ...(va != null ? { va } : {}), djMan, caboMan, distMan, dr };
     doc.change('BRCIRCUITO', () => {
       if (tem) { gravar(doc, tem.id, d); return; }

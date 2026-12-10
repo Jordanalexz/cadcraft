@@ -59,7 +59,7 @@
   "ask.circ.dj": "Breaker (A; A = auto)",
   "ask.circ.cabo": "Cable (mm²; A = auto)",
   "ask.circ.dist": "Length (m; A = auto)",
-  "ask.circ.dr": "RCD (e.g. DR1; N = none)",
+  "ask.circ.dr": "Does it need its own RCD under NBR 5410 (5.1.3.2.2: outdoor or wet-area sockets, bathrooms…)? Used when the main breaker is above 125 A",
   "done.circ.novo": "Circuit {id} created ({n} points).",
   "done.circ.editado": "Circuit {id} changed ({n} points).",
   "err.sem.quadro": "No board in the drawing. Use BRQUADRO.",
@@ -117,11 +117,13 @@
   "ask.qual.quadro": "Which panel? ({lista})",
   "err.sem.dug": "No single-line sheet found: a DUG layout, or a layout with the main breaker (CIRCUITO block in the DJ_H state). Start from the Extratech template DWG.",
   "err.unif.modelo": "The sheet has no CIRCUITO block in the DJ state to copy for the circuits.",
-  "aviso.unif.dr": "{n} RCD(s) not drawn: the sheet has no CIRCUITO in the DR_H state to copy.",
+  "aviso.unif.dr": "{n} RCD(s) not drawn: the sheet has no CIRCUITO in the DR_H (main RCD) or DJ+DR (own RCD) state to use.",
   "done.unif": "Single-line diagram of {nome} built on sheet {folha}: {n} circuit(s), main breaker {dj} A.",
   "cmd.brunifilar.help": "Builds the panel's single-line diagram on the DUG sheet, with the sheet's own blocks.",
   "ask.frente.onde": "Where to put the panel's front view (lower left corner)?",
   "done.frente": "Front view of {nome} drawn.",
   "done.frente.atual": "Front view of {nome} updated where it already was.",
-  "cmd.brfrente.help": "Draws the panel's front view (layout): enclosure, rails, labelled breakers, SPD, RCD and neutral and earth bars."
+  "cmd.brfrente.help": "Draws the panel's front view (layout): enclosure, rails, labelled breakers, SPD, RCD and neutral and earth bars.",
+  "sim": "Yes",
+  "nao": "No"
 }
