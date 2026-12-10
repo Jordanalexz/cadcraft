@@ -30,6 +30,10 @@ const BASE = '0.13.0';
 const TAG = 'cadcraft-v' + BASE;
 /** Files of this branch the release does not have. */
 const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js', 'rightmenu-cad.js', 'hatch-bar.js', 'hatch-restyle.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
+/** Folders this branch adds whole (an add-on): every file in them but the tests, which a packed app does not hold. */
+const NEW_DIRS = ['addons/eletrica-br'];
+const listDir = (rel) => { const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '../app'), out = []; const go = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, n.name); if (n.isDirectory()) { if (n.name !== 'test') go(f); } else out.push(path.relative(app, f).split(path.sep).join('/')); } }; if (fs.existsSync(path.join(app, rel))) go(path.join(app, rel)); return out; };
+NEW.push(...NEW_DIRS.flatMap(listDir));
 /** Every file under app/ that differs from the release (git diff --name-only cadcraft-v0.13.0 -- app), but for the sources a packed app does not hold (.md, .inc). */
 const FILES = [...NEW,
   'view.js', 'walk.js', 'geom.js', 'doc.js', 'cadcraft.js', 'cadui-toolbar.js', 'drawaids-ui.js', 'lwdisplay.js', 'linetypes.js', 'hatch-gradient.js', 'blocks-panel.js',   // the view, colours, lineweights and sheets as AutoCAD shows them
@@ -46,7 +50,8 @@ const FILES = [...NEW,
   'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
   'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js',
   'propsui-grid.js', 'propsui-none.js', 'props.js', 'cadui-corner.js',
-  'plotstyle.js', 'plotstyle-ui.js', 'bundle-cad.js'];   // plot style tables kept on this computer for every drawing (plotstyle-lib.js)   // colour square and Select Color in Properties, MODEL / PAPER in the status bar   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
+  'plotstyle.js', 'plotstyle-ui.js', 'bundle-cad.js',
+  'addons/index.json'];   // the Elétrica BR add-on in the list (its files come from NEW_DIRS)   // plot style tables kept on this computer for every drawing (plotstyle-lib.js)   // colour square and Select Color in Properties, MODEL / PAPER in the status bar   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
 /** What the edition packer leaves out of a packed app (devshell/edition.mjs): sources rendered into the page or compiled already. */
 const NOT_PACKED = /^(ui|settings)\.inc$|\.md$|(^|\/)\.|^addons\/[^/]+\/test(\/|$)/;
 /** Sources that become the page's markup: this script does not change markup, so they must be the release's own. */
