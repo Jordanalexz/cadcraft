@@ -70,15 +70,17 @@ export function decompressR2004(src, from, to, outSize, partial = false) {
         offset = (op2 << 2) | ((op1 & 0x0C) >> 2);
         lit = op1 & 3;
       } else {
-        if (op1 === 0x10) { count = longCount() + 9; }
-        else if (op1 >= 0x12 && op1 <= 0x1F) { count = (op1 & 0x0F) + 2; }
+        // 0x10–0x1F são uma família só (como em lz-r2004-write.js): comprimento (op & 7) + 2, ou o longo + 9 com
+        // op & 7 = 0; op & 8 soma 0x4000 à distância. Ler 0x18–0x1F como "(op & 0x0F) + 2" estragava as cópias
+        // de mais de 0x7FFF bytes para trás, que só aparecem em páginas grandes (o mapa de páginas de um DWG enorme).
+        if (op1 < 0x20) { count = (op1 & 7) ? (op1 & 7) + 2 : longCount() + 9; }
         else if (op1 === 0x20) { count = longCount() + 0x21; }
         else if (op1 >= 0x21) { count = op1 - 0x1E; }
         else throw new Error(msg('ccdwg.err.lz_opcode', { op: op1.toString(16) }));
         const b1 = src[ip++], b2 = src[ip++];
         offset = (b1 >> 2) | (b2 << 6);
         lit = b1 & 3;
-        if (op1 < 0x20) offset += 0x3FFF;
+        if (op1 < 0x20) offset += 0x3FFF + ((op1 & 8) << 11);
       }
       copyBack(offset, count);
       if (lit === 0) lit = literalLength();
