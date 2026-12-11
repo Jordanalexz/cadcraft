@@ -26,39 +26,28 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const BASE = '0.13.0';
+const BASE = '0.14.0';
 const TAG = 'cadcraft-v' + BASE;
-/** Files of this branch the release does not have. */
-const NEW = ['blockforms.js', 'glgeom.js', 'glpaint.js', 'space-toggle.js', 'color-dialog.js', 'plotstyle-lib.js', 'hatch-panel.js', 'rightmenu-cad.js', 'hatch-bar.js', 'hatch-restyle.js'];   // block forms and levels of detail; the view's lines and fills drawn by the graphics card
-/** Folders this branch adds whole (an add-on): every file in them but the tests, which a packed app does not hold. */
-const NEW_DIRS = ['addons/eletrica-br'];
-const listDir = (rel) => { const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '../app'), out = []; const go = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, n.name); if (n.isDirectory()) { if (n.name !== 'test') go(f); } else out.push(path.relative(app, f).split(path.sep).join('/')); } }; if (fs.existsSync(path.join(app, rel))) go(path.join(app, rel)); return out; };
-NEW.push(...NEW_DIRS.flatMap(listDir));
-/** Every file under app/ that differs from the release (git diff --name-only cadcraft-v0.13.0 -- app), but for the sources a packed app does not hold (.md, .inc). */
-const FILES = [...NEW,
-  'view.js', 'walk.js', 'geom.js', 'doc.js', 'cadcraft.js', 'cadui-toolbar.js', 'drawaids-ui.js', 'lwdisplay.js', 'linetypes.js', 'hatch-gradient.js', 'blocks-panel.js',   // the view, colours, lineweights and sheets as AutoCAD shows them
-  'mtext.js', 'mtext-draw.js', 'text-edit.js', 'mtext-edit.js', 'font.js', 'shx.js', 'shx-text.js', 'shx-cmd.js',   // MTEXT layout, SHX fonts
-  'metafile.js', 'ole.js', 'pastepic.js', 'pictures.js', 'cadui-keys-paste.js', 'clipexport.js',   // OLE objects drawn from their metafile, pictures pasted as OLE
-  'plot.js', 'dwf.js', 'plot-ui.js',   // plots and the DWF file (plot-ui.js: the DWF made from the dialog was empty, in the release too)
-  'dwg-import.js', 'dwg-save.js', 'dxf.js', 'dxf2000.js', 'dxfver.js',
-  'dwg/container-write.js', 'dwg/lz-r2004-write.js', 'dwg/objects-read.js', 'dwg/objects-write.js', 'dwg/r2007-write.js', 'dwg/r2007.js', 'dwg/read.js', 'dwg/write.js',
-  'help/help.js', 'help/help.en.c8.js', 'help/help.en.search.js', 'help/help.sr-Cyrl.c8.js', 'help/help.sr-Cyrl.search.js',   // one row of "Not built yet"
-  'lang/en.json', 'lang/pt-BR.json', 'lang/pt-PT.json', 'cadcraft.css', 'input-cadcraft.js', 'commands.js', 'cadui-textedit.js', 'cadui-cmdline.js',
-  'hatch.js',   // a hatch too dense to draw is picked on its pattern's lines (view.js familyDist: hatchFamilies)
-  'hatch-grips.js',   // a grip halfway along each hatch edge (with geom.js's on polyline segments)
-  'access.js',   // the screen reader names those grips 'midpoint'
-  'ctb.js', 'stb.js',   // plot style tables as AutoCAD writes them (PR getcadcraft/cadcraft#16)
-  'agents.js', 'lisp/host-cad.js', 'lisp/dxflist.js', 'layout-tabs-ui.js', 'geom.js',
-  'propsui-grid.js', 'propsui-none.js', 'props.js', 'cadui-corner.js',
-  'plotstyle.js', 'plotstyle-ui.js', 'bundle-cad.js',
-  'addons/index.json'];   // the Elétrica BR add-on in the list (its files come from NEW_DIRS)   // plot style tables kept on this computer for every drawing (plotstyle-lib.js)   // colour square and Select Color in Properties, MODEL / PAPER in the status bar   // LAYOUT with options, CTAB/TILEMODE, MODEL, TEXT justify, no file dialog under an assistant
 /** What the edition packer leaves out of a packed app (devshell/edition.mjs): sources rendered into the page or compiled already. */
 const NOT_PACKED = /^(ui|settings)\.inc$|\.md$|(^|\/)\.|^addons\/[^/]+\/test(\/|$)/;
 /** Sources that become the page's markup: this script does not change markup, so they must be the release's own. */
 const MARKUP = /^(ui|settings)\.inc$/;
-
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** Every file under app/ that differs from the release (git diff --name-only cadcraft-v<BASE> -- app, the working tree included),
+ *  but for the sources a packed app does not hold (.md, .inc, add-on tests); NEW = those the release does not have. */
+const gitList = (...a) => { const r = spawnSync('git', a, { cwd: REPO, encoding: 'utf8' }); if (r.status !== 0) { console.error(`git could not compare with the tag ${TAG} (fetch it first): ${(r.stderr || '').trim()}`); process.exit(1); } return r.stdout.split(/\r?\n/).filter(Boolean).map((f) => f.replace(/^app\//, '')); };
+const FILES = gitList('diff', '--name-only', '--diff-filter=AMR', TAG, '--', 'app').filter((f) => !NOT_PACKED.test(f) && !MARKUP.test(f) && !/^lang\/(?!en\.json$)[^/]+\.json$/.test(f));   // 0.14: dos idiomas, só o inglês vem na instalação (os outros: LOCAL_LANGS)
+const NEW = gitList('diff', '--name-only', '--diff-filter=A', TAG, '--', 'app').filter((f) => FILES.includes(f));
+/** 0.14 leva só o inglês e baixa o idioma do site (app-lang-boot.js, "lang":"fetch"); esse pacote não tem as palavras deste branch.
+ *  Então o português vai junto, como arquivos da própria instalação: o do app e o da casca (assets/lang/shell, fora da pasta da
+ *  versão: caminho relativo a ela), e a página passa a ler os arquivos locais ("lang":"bundled"). */
+const LOCAL_LANGS = ['pt-BR'];
+const SHELL = (l) => '../../../lang/shell/' + l + '.json';
+const EXTRA = Object.fromEntries(['en', ...LOCAL_LANGS].map((l) => [SHELL(l), path.join(REPO, 'devshell/site/assets/lang/shell', l + '.json')]));
+for (const f of [...LOCAL_LANGS.map((l) => 'lang/' + l + '.json'), ...Object.keys(EXTRA)]) { if (!FILES.includes(f)) FILES.push(f); if (!NEW.includes(f)) NEW.push(f); }
+
 const SRC = path.join(REPO, 'app');
+const srcOf = (f) => EXTRA[f] || path.join(SRC, f);
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const STUDIO = path.resolve(opt('--studio') || path.join(process.env.LOCALAPPDATA || '', 'CadCraft Studio'));
@@ -123,11 +112,11 @@ if (args.includes('--restore')) {
 }
 
 // ---- what there is to do, found before anything is changed
-const noSrc = FILES.filter((f) => !fs.existsSync(path.join(SRC, f)));
+const noSrc = FILES.filter((f) => !fs.existsSync(srcOf(f)));
 if (noSrc.length) fail(`This checkout lacks ${noSrc.join(', ')}: run the script from the whole branch. Nothing changed.`);
 const noDst = FILES.filter((f) => !NEW.includes(f) && !fs.existsSync(path.join(VER, f)));
 if (noDst.length) fail(`The installed CadCraft ${BASE} lacks files that release has (${noDst.slice(0, 8).join(', ')}${noDst.length > 8 ? ', …' : ''}): it is not laid out as expected. Nothing changed.`);
-const todo = FILES.filter((f) => !sameFile(path.join(SRC, f), path.join(VER, f)));
+const todo = FILES.filter((f) => !sameFile(srcOf(f), path.join(VER, f)));
 
 /** The page's English catalog as the release writes it (PHP's json_encode with its HEX flags: no <, >, &, ' or " inside a string, so "</script>" can never be in it). */
 const pageJson = (o) => JSON.stringify(o).replace(/\\(.)/g, (m, c) => (c === '"' ? '\\u0022' : m)).replace(/</g, '\\u003C').replace(/>/g, '\\u003E').replace(/&/g, '\\u0026').replace(/'/g, '\\u0027')
@@ -161,6 +150,11 @@ if (words.length) {
   const back = page.match(CATALOG);   // read it back as the browser will
   if (!back || !same(JSON.parse(back[2]), cat) || page.split('</script>').length !== html.split('</script>').length) fail('The changed page does not read back as written. Nothing changed.');
 }
+// os idiomas dos arquivos instalados, não os baixados (ver LOCAL_LANGS)
+const EDITION = /(<script type="application\/json" id="cc-edition">)([\s\S]*?)(<\/script>)/;
+let bundled = false;
+{ const base = page || html, ed = base.match(EDITION);
+  if (ed && ed[2].includes('"lang":"fetch"')) { page = base.slice(0, ed.index) + ed[1] + ed[2].replace('"lang":"fetch"', '"lang":"bundled"') + ed[3] + base.slice(ed.index + ed[0].length); bundled = true; } }
 let printed = [];
 try { const p = html.match(PRINTED); if (p) { const list = JSON.parse(p[1]); printed = words.filter((k) => list.some((e) => e && e[0] === k)); } } catch { /* a list this script does not need */ }
 
@@ -168,6 +162,7 @@ const added = todo.filter((f) => !fs.existsSync(path.join(VER, f))), replaced = 
 console.log(`CadCraft ${BASE} in ${STUDIO}`);
 console.log(`  files: ${replaced.length} to replace, ${added.length} to add, ${FILES.length - todo.length} already this branch's`);
 console.log(`  page:  ${words.length ? `${words.length} English words to put in its catalog (${words.join(', ')})` : 'has every word already'}`);
+if (bundled) console.log(`  page:  languages from the installed files (${LOCAL_LANGS.join(', ')} and English), not fetched`);
 if (kept.length) console.log(`  note:  ${kept.length} words the page words in its own way are left as they are (${kept.slice(0, 6).join(', ')}${kept.length > 6 ? ', …' : ''})`);
 if (printed.length) console.log(`  note:  ${printed.join(', ')} ${printed.length > 1 ? 'are' : 'is'} also written in the page itself, in English as the release had ${printed.length > 1 ? 'them' : 'it'}`);
 if (!todo.length && !page) { console.log('Already installed: nothing to do.'); process.exit(0); }
@@ -182,9 +177,9 @@ try {
   fs.writeFileSync(path.join(BK, 'backup.json'), JSON.stringify({ format: 'cadcraft-branch-backup', base: BASE, at: new Date().toISOString(), studio: STUDIO, replaced, added, page: !!page, words }, null, 2) + '\n');
 } catch (e) { fail(`The backup could not be written (${e.message}). Nothing changed.`); }
 try {
-  for (const f of todo) copyTo(path.join(SRC, f), path.join(VER, f));
+  for (const f of todo) copyTo(srcOf(f), path.join(VER, f));
   if (page) fs.writeFileSync(PAGE, page);
-  const wrong = FILES.filter((f) => !sameFile(path.join(SRC, f), path.join(VER, f)));
+  const wrong = FILES.filter((f) => !sameFile(srcOf(f), path.join(VER, f)));
   if (wrong.length) throw new Error(`${wrong.length} files did not arrive (${wrong.slice(0, 5).join(', ')})`);
 } catch (e) {
   let undone;
