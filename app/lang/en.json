@@ -16487,5 +16487,7 @@
   "pagesetup.paper.save": "Save paper",
   "pagesetup.paper.save.title": "Keeps the size in the drawing and on this computer, for the next drawings",
   "pagesetup.pick": "Pick <",
-  "pagesetup.pick.title": "Choose the window by clicking two corners in the drawing"
+  "pagesetup.pick.title": "Choose the window by clicking two corners in the drawing",
+  "plot.preview.rough": "Simplified preview (large drawing): blocks smaller than {mm} mm on the paper are left out of it. The PDF is complete.",
+  "plot.full.making": "Building the full plot…"
 }

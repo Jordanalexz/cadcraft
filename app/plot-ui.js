@@ -70,6 +70,15 @@ export function mountPlot(ctx) {
   let plotState = null;   // { c, win, list, sheet, done }
   /** A extensão do modelo: a da vista quando ela mostra o modelo; senão a da plotagem, guardada enquanto o desenho não muda
    *  (calculá-la monta a plotagem inteira: 11 s num desenho com 800 mil objetos em blocos, a cada mudança no diálogo). */
+  /** Desenho grande (mais de 150 mil objetos, os de dentro dos blocos contados): a prévia sai simplificada. Guardado por versão. */
+  let bigMemo = null;
+  function isBig() {
+    if (bigMemo?.doc === doc && bigMemo.version === doc.version) return bigMemo.big;
+    let n = doc.model.size;
+    for (const b of doc.blocks.values()) { n += b.entities?.length || 0; if (n > 150000) break; }
+    bigMemo = { doc, version: doc.version, big: n > 150000 };
+    return bigMemo.big;
+  }
   let extMemo = null;
   function modelExt() {
     const v = host.modelExtents?.();
@@ -412,8 +421,12 @@ export function mountPlot(ctx) {
     const btns = [plotUi.save, plotUi.open, plotUi.png, plotUi.svg, plotUi.dwf, plotUi.html, plotUi.print];
     for (const b of btns) b.disabled = true;
     plotState.list = null;
-    runSliced(displayListSteps(doc, sheet, { style: style || builtinTable('colour'), shareBlocks: true }), { budget: 30, signal: job.signal }).then((list) => {   // ORS2.12: repeated blocks written once in the PDF
+    // desenho grande: a prévia deixa de fora os blocos menores que 1,5 pixel dela (rough); baixar, plotar e imprimir montam a lista completa
+    const rough = isBig(), kPx = Math.min((cv.width - 24 * dpr) / sheet.w, (cv.height - 24 * dpr) / sheet.h), cull = rough && kPx > 0 ? 1.5 * dpr / kPx : 0;
+    if (rough) plotUi.info.textContent = [plotUi.info.textContent, t('plot.preview.rough', { mm: fmt(Math.round(cull * 10) / 10) })].filter(Boolean).join(' ');
+    runSliced(displayListSteps(doc, sheet, { style: style || builtinTable('colour'), shareBlocks: !rough, cull }), { budget: 30, signal: job.signal }).then((list) => {   // ORS2.12: repeated blocks written once in the PDF
       if (job.signal.aborted || plotState !== st) return null;
+      if (rough) list.rough = true;
       plotState.list = list; plotState.sheet = sheet;
       for (const b of btns) b.disabled = false;
       const pad = 12 * dpr, k = Math.min((cv.width - 2 * pad) / list.w, (cv.height - 2 * pad) / list.h);
@@ -476,7 +489,25 @@ export function mountPlot(ctx) {
   /** The plot's file name without its extension (the drawing, and the sheet when a layout is open). */
   const plotBase = () => (doc.meta.name || 'Drawing1') + (doc.layout ? '-' + doc.layout.name : '');
   const safeName = (n) => n.replace(/[\\/:*?"<>|]+/g, '_');
+  /** Desenho grande: a prévia é simplificada; antes de baixar, plotar ou imprimir, a lista completa (em fatias, com aviso). → false se não houver. */
+  async function ensureFull() {
+    const st = plotState, l = st?.list;
+    if (!l) return false;
+    if (!l.rough) return true;
+    const btns = [plotUi.save, plotUi.open, plotUi.png, plotUi.svg, plotUi.dwf, plotUi.html, plotUi.print];
+    for (const b of btns) b.disabled = true;
+    plotUi.status.textContent = t('plot.full.making');
+    try {
+      const style = findTable(doc, plotUi.style.value);
+      const sheet = currentSheet().sheet || st.sheet;   // de novo: a folha percorre os objetos uma vez só (doc.model.values())
+      const full = await runSliced(displayListSteps(doc, sheet, { style: style || builtinTable('colour'), shareBlocks: true }), { budget: 30 });
+      if (plotState !== st || st.list !== l) return false;   // as escolhas mudaram enquanto isso
+      st.list = full;
+      return true;
+    } finally { plotUi.status.textContent = ''; for (const b of btns) b.disabled = !plotState?.list; }
+  }
   async function pdfBytes() {
+    if (!(await ensureFull())) return null;
     const list = plotState?.list;
     if (!list) return null;
     if (plotState.tile) {   // MW.61: one PDF, a page per tile, named by its label
@@ -504,6 +535,7 @@ export function mountPlot(ctx) {
     return made;
   }
   async function makePdf() {
+    if (!(await ensureFull())) return null;
     const list = plotState?.list;
     const made = await pdfBytes();
     if (!made) return null;
@@ -530,6 +562,7 @@ export function mountPlot(ctx) {
   function giveFile(blob, name) { downloadBlob(safeName(name), blob, blob.type || 'application/octet-stream'); }
   // PNG and SVG come from the same display list as the PDF (plot.js toPngBlob / toSvg), pictures included
   plotUi.png.addEventListener('click', async () => {
+    if (!(await ensureFull())) return;
     const list = plotState?.list;
     if (!list) return;
     const kind = PICTURE_KINDS[plotUi.picKind.value] ? plotUi.picKind.value : 'png', name = plotBase() + '.' + PICTURE_KINDS[kind].ext;
@@ -548,7 +581,8 @@ export function mountPlot(ctx) {
     plotUi.png.disabled = false;
     plotUi.status.textContent = '';
   });
-  plotUi.svg.addEventListener('click', () => {
+  plotUi.svg.addEventListener('click', async () => {
+    if (!(await ensureFull())) return;
     const list = plotState?.list;
     if (!list) return;
     const r = toSvg(list, { pen: +plotUi.pen.value, title: (doc.meta.name || 'Drawing1') + (doc.layout ? ' – ' + doc.layout.name : ''), font: DRAWING_FONT });
@@ -563,7 +597,8 @@ export function mountPlot(ctx) {
     all: t('plot.html.all'), none: t('plot.html.none'), pickFirst: t('plot.html.pick_first'), pickSecond: t('plot.html.pick_second'), distance: t('plot.html.distance'),
     units: t('plot.html.units'), scale: t('plot.html.scale'), mixed: t('plot.html.mixed'), pictures: t('plot.html.pictures'), cap: t('plot.html.cap'), made: t('plot.html.made'),
   });
-  plotUi.html.addEventListener('click', () => {
+  plotUi.html.addEventListener('click', async () => {
+    if (!(await ensureFull())) return;
     const list = plotState?.list;
     if (!list) return;
     const sc = drawingScale(doc, plotState.sheet);
@@ -697,6 +732,7 @@ export function mountPlot(ctx) {
   }
   plotUi.printer.addEventListener('change', () => { fillPrintPapers(); plotPrefs.printer = plotUi.printer.value; savePlotPrefs(); });
   plotUi.print.addEventListener('click', async () => {
+    if (!(await ensureFull())) return;
     const list = plotState?.list;
     if (!list) return;
     const base = plotBase();

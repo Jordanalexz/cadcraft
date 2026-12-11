@@ -13492,5 +13492,7 @@
   "pagesetup.paper.save": "Salvar papel",
   "pagesetup.paper.save.title": "Guarda o tamanho no desenho e neste computador, para usar nos próximos desenhos",
   "pagesetup.pick": "Selecionar <",
-  "pagesetup.pick.title": "Escolher a janela clicando em dois cantos no desenho"
+  "pagesetup.pick.title": "Escolher a janela clicando em dois cantos no desenho",
+  "plot.preview.rough": "Prévia simplificada (desenho grande): blocos menores que {mm} mm no papel não aparecem nela. O PDF sai completo.",
+  "plot.full.making": "Montando a plotagem completa…"
 }
