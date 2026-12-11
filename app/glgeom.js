@@ -241,9 +241,9 @@ export function packGeo(items, { pageRows = PAGE_ROWS } = {}) {
  * laid over it (glpaint.js).
  */
 export class BoxIndex {
-  // Uma célula com mais de SPLIT caixas vira uma grade 8 × 8 própria (até 4 níveis): num desenho grande com o texto concentrado numa
-  // área pequena da extensão, quase todas as caixas caíam na mesma célula da grade 64 × 64, e cada consulta percorria milhares delas
-  // (o duplo clique numa vista travava a tela 7 s). As respostas não mudam: a sobreposição é sempre conferida caixa a caixa.
+  // A cell holding more than SPLIT boxes becomes an 8 × 8 grid of its own (at most 4 levels): in a big drawing whose text sits in a
+  // small part of its extents, nearly every box fell in one cell of the 64 × 64 grid and each query walked thousands of them (a
+  // double-click in a sheet's view held the page for 7 s). The answers are the same: an overlap is still checked box by box.
   constructor(x0 = 0, y0 = 0, w = 1, h = 1, n = 64, depth = 0) {
     this.gx = x0; this.gy = y0; this.n = n; this.fw = n / Math.max(w, 1e-300); this.fh = n / Math.max(h, 1e-300);
     this.cw = Math.max(w, 1e-300) / n; this.ch = Math.max(h, 1e-300) / n; this.depth = depth;
@@ -264,15 +264,20 @@ export class BoxIndex {
       list.push(e);
       if (list.length > BoxIndex.SPLIT && this.depth < 4 && !list.wide) {
         const sub = new BoxIndex(this.gx + i * this.cw, this.gy + j * this.ch, this.cw, this.ch, 8, this.depth + 1);
-        for (const x of list) sub.file(x);
-        // caixas que cobrem a célula toda iriam para as 64 subcélulas: se quase todas são assim, dividir não ajuda
-        if (sub.spread() > 32 * list.length) list.wide = true; else this.cells[k] = sub;
+        // boxes covering the whole cell would go into all 64 sub-cells: when nearly all are like that, splitting does not help.
+        // Counted before the sub-grid is filled: filling it first let each of its cells try the same split, down to the last level
+        if (sub.spread(list) > 32 * list.length) list.wide = true;
+        else { for (const x of list) sub.file(x); this.cells[k] = sub; }
       }
     }
     this.count++; if (e[4] < this.minSeq) this.minSeq = e[4];
   }
-  /** Quantas entradas ao todo nas células (uma caixa larga conta uma vez por célula). */
-  spread() { let t = 0; for (const c of this.cells) if (c) t += c instanceof BoxIndex ? c.spread() : c.length; return t; }
+  /** How many cells of this grid the boxes in `list` would go into, all told (a wide box counts once per cell). */
+  spread(list) {
+    let t = 0;
+    for (const e of list) t += (this.cell(e[2], this.gx, this.fw) - this.cell(e[0], this.gx, this.fw) + 1) * (this.cell(e[3], this.gy, this.fh) - this.cell(e[1], this.gy, this.fh) + 1);
+    return t;
+  }
   hit(b, seq, best = -1) {
     if (!this.count || seq <= this.minSeq || !(b.x1 >= b.x0) || !(b.y1 >= b.y0)) return best;
     const i0 = this.cell(b.x0, this.gx, this.fw), i1 = this.cell(b.x1, this.gx, this.fw), j0 = this.cell(b.y0, this.gy, this.fh), j1 = this.cell(b.y1, this.gy, this.fh);
