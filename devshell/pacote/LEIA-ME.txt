@@ -1,0 +1,40 @@
+CadCraft Studio — pacote Extratech
+==================================
+
+Uso interno da Extratech. Este pacote põe, sobre o CadCraft Studio oficial, as mudanças feitas no
+fork da Extratech (https://github.com/Jordanalexz/cadcraft, branch studio-{{VERSAO}}):
+add-on Elétrica BR, configuração de página como no AutoCAD, prévia rápida de plotagem em desenhos
+grandes, viewport e zoom rápidos em plantas grandes, barra de hachura, menu do botão direito,
+DWF com fontes e unidades certas, entre outras. É baseado no CadCraft (Apache License 2.0);
+não é uma versão oficial da The Data Design Group, Inc.
+
+Versão: CadCraft Studio {{VERSAO}} — gerado em {{GERADO}} (commit {{COMMIT}})
+
+Como instalar
+-------------
+1. Instale o CadCraft Studio {{VERSAO}} oficial, se ainda não tiver:
+   https://github.com/getcadcraft/studio/releases
+2. Feche o CadCraft Studio pelo menu Arquivo > Sair (só fechar a janela deixa o programa rodando).
+3. Descompacte este .zip numa pasta qualquer e dê dois cliques em instalar.cmd.
+   Se o Windows avisar que o arquivo veio da internet, clique em "Mais informações" > "Executar assim mesmo".
+4. Abra o CadCraft Studio. Para o add-on Elétrica BR: Configurações > Add-ons > ligar "Elétrica BR".
+
+O instalador acha a pasta do Studio sozinho; se não achar, pergunta. Também dá para dizer a pasta:
+   instalar.cmd -Studio "D:\Programas\CadCraft Studio"
+
+Antes de mudar qualquer coisa ele confere a versão e se o Studio está fechado, e guarda o que vai
+trocar em <pasta do Studio>\backup-extratech-<data>. Não mexe no registro do Windows.
+
+Como desfazer
+-------------
+Feche o Studio e dê dois cliques em desfazer.cmd: volta ao que era antes da última instalação.
+
+Idioma
+------
+O pacote instala o português do Brasil junto. Com ele, o Studio mostra português ou inglês
+(os outros idiomas, que o Studio oficial baixa da internet, deixam de ser usados).
+
+Atualizações do Studio
+----------------------
+Quando o Studio atualizar para outra versão, as mudanças somem: peça o pacote novo dessa versão.
+Este pacote recusa instalar numa versão diferente da {{VERSAO}}.
