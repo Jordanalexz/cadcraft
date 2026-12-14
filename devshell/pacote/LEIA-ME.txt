@@ -3,7 +3,8 @@ CadCraft Studio — pacote Extratech
 
 Uso interno da Extratech. Este pacote põe, sobre o CadCraft Studio oficial, o que a Extratech usa e
 o Studio oficial não traz: o add-on Elétrica BR (quadro de cargas, circuitos, unifilar e aterramento
-com os blocos da Extratech) e o português do Brasil instalado junto. Vem do fork da Extratech
+com os blocos da Extratech), o português do Brasil instalado junto e a correção do DWF que saía
+com textos e linhas em cinza no Design Review. Vem do fork da Extratech
 (https://github.com/Jordanalexz/cadcraft, branch studio-{{VERSAO}}). As outras melhorias feitas pela
 Extratech já estão no Studio oficial. É baseado no CadCraft (Apache License 2.0); não é uma versão
 oficial da The Data Design Group, Inc.
