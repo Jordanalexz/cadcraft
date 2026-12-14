@@ -16,7 +16,7 @@ The few that are not the same, or not built:
 - **TABLE** is not built; {{cmd:XREF}}, {{cmd:SPLINE}} and {{cmd:WBLOCK}} are.
 - A routine's own commands (AutoLISP `C:NAME`) show up after you load it with {{cmd:APPLOAD}}; they are not listed here.
 
-## All commands (484)
+## All commands (490)
 
 | Command | Short names | What it does |
 |---|---|---|
@@ -77,13 +77,11 @@ The few that are not the same, or not built:
 | `BVSHOW` | `BVSH` | In the block editor: show objects the current visibility state hides (they show faded to pick). |
 | `BVSTATE` | `BVS` | In the block editor, on a block with visibility states: switch to a state, or add, rename or delete one. |
 | `CAL` |  | Work out a length or number: + − * / and brackets, as you type them anywhere |
+| `CBORENOTE` | `CBN` | Place a counterbore note such as Ø6.5 THRU ⌴ Ø11 ↧6.5; the two circles are found by their shared center, and the note follows them |
 | `CENTERLINE` | `CL` | Center line between two lines: midway between them, or along the bisector when they meet (CL) |
 | `CENTERMARK` | `CM`, `DIMCENTER`, `DCE` | Center mark: a cross at the center of a circle or arc, with center lines to just beyond it (CM) |
 | `CHAMFER` | `CHA` | Bevel the corner between two lines (D two distances, A length and angle, P every corner of a polyline) |
 | `CHAMFERNOTE` | `CHN` | Place a chamfer note such as 2 x 45° with one pick; it follows the chamfer when the corner changes |
-| `HOLENOTE` | `HN` | Place a hole note such as 4x Ø6.5 THRU with one pick; it follows the circle |
-| `THREADNOTE` | `TN` | Place a thread note such as M6x1 with one pick, from a list made from the circle's diameter |
-| `UPDATENOTES` | `UNOTES` | Rewrite every hole and thread note with the Mechanical page's wording |
 | `CHECKSTANDARDS` |  | CHECKSTANDARDS lists where the drawing differs from its attached standards files, with Fix, Fix all and Ignore. |
 | `CHSPACE` |  | CHSPACE: move objects between a sheet and the model through a viewport. They are scaled and turned so they look the same from the other side. On a sheet they go to the model; while you work through a viewport (MSPACE) they come to the sheet. |
 | `CIRCLE` | `C` | Center and radius, diameter, 2 or 3 points |
@@ -103,6 +101,7 @@ The few that are not the same, or not built:
 | `COUNT` | `BCOUNT` | Count block references: pick one to select and count every reference of its block |
 | `COUNTTABLE` |  | Place a table of block counts |
 | `CREDITS` |  | Puts the Library credits in the drawing as a table. Run it again to update the table from the items in the drawing now. |
+| `CSINKNOTE` | `CSN` | Place a countersink note such as Ø6.5 THRU ⌵ Ø13 x 90°; the two circles are found by their shared center, and the note follows them |
 | `CURSORSIZE` |  | The crosshair's size: 100 runs it edge to edge across the drawing (Settings › Cursor › Full screen) |
 | `CUTBASE` |  | Cut objects to the clipboard with a base point you pick |
 | `CUTCLIP` |  | Cut objects to the clipboard (Ctrl+X): copy, then erase |
@@ -220,6 +219,7 @@ The few that are not the same, or not built:
 | `HELP` | `?` | This list |
 | `HIDEOBJECTS` |  | Hide the selected objects until UNISOLATEOBJECTS. Not saved with the drawing. |
 | `HISTORY` | `HIST` | HISTORY (HIST): the versions of this drawing — copies kept on this computer when Studio saves it, and the cloud's versions — to open, restore, and compare with what changed shown in color. |
+| `HOLENOTE` | `HN` | Place a hole note such as 4x Ø6.5 THRU with one pick; it follows the circle |
 | `HTMLOUT` | `WEBPAGE` | Save the plotted drawing as one web page that opens offline |
 | `ID` |  | Coordinates of a point |
 | `IMAGE` | `IM` | Give CadCraft the picture files a drawing uses (a DWG stores only where they were). |
@@ -434,6 +434,7 @@ The few that are not the same, or not built:
 | `TEXTMASK` | `TMASK` | Put a background mask behind texts (the drawing's background or a color), or take it away. |
 | `TEXTPATH` | `ARCTEXT`, `TEXTONPATH` | Set text along a line, arc, circle, polyline, spline or ellipse: side, gap, justification (including Fit), letter spacing, reverse. Each letter is ordinary single-line text, grouped. |
 | `TEXTTOFRONT` |  | Bring all text, dimensions and leaders in front of everything else. |
+| `THREADNOTE` | `TN` | Place a thread note such as M6x1 with one pick; the list is made from the circle's diameter and the note follows the circle |
 | `TOOLBAR` |  | Choose what the toolbar buttons show: icons and text, just icons, or just text (Ctrl+F1) |
 | `TOOLBARDOCK` | `TBDOCK` | Put the toolbar on the top, bottom, left or right of the window |
 | `TOOLBARROWS` |  | Choose how many rows the toolbar uses: wrap to fit, 2, or 1 (Shift+Ctrl+F1) |
@@ -456,12 +457,14 @@ The few that are not the same, or not built:
 | `UNISOLATEOBJECTS` | `UNISOLATE`, `UNHIDE` | Show every object hidden by ISOLATEOBJECTS or HIDEOBJECTS again. |
 | `UNITS` | `UN`, `DDUNITS` | How lengths are shown and typed: decimal, feet and inches, fractions (UN) |
 | `UPDATEFIELD` | `UPDATEFIELDS` | Work the fields out again, and choose when they update by themselves |
+| `UPDATENOTES` | `UNOTES` | Rewrite every hole note and thread note with the wording on the Mechanical page |
 | `USDOUT` |  | Export the 3D model as USD (.usda text, .usdc binary or a .usdz package) |
 | `VIEW` | `-VIEW`, `V` | Standard 3D views, perspective or parallel (3D) |
 | `VIEWBASE` | `FLATSHOT` | Place a flat 2D view of the 3D solids (front, top, side or isometric, hidden lines dashed) on a sheet or in the model |
 | `VIEWLABEL` | `VL` | A view title on a sheet that shows its viewport's view name, and changes with it. |
 | `VOICE` |  | Turn spoken commands on or off. They are recognized on this computer. |
 | `VP3D` | `VPVIEW3D` | Show the 3D solids in a sheet viewport: pick a view (front, back, left, right, an isometric corner) and a visual style (hidden line, wireframe, shaded, shaded with edges) |
+| `VP3DTAB` | `VPUSE3DTAB` | Show the 3D solids in a sheet viewport: pick a view (front, back, left, right, an isometric corner) and a visual style (hidden line, wireframe, shaded, shaded with edges) |
 | `VPCLIP` |  | Clips a sheet viewport to a closed object or a drawn polygon; Delete makes it a rectangle again |
 | `VPHIDE` | `VPH` | Hide the objects you pick in one viewport of a sheet; the model and the other viewports still show them |
 | `VPLAYER` |  | Freeze or thaw layers in some viewports only (Freeze, Thaw), give them a color, linetype, lineweight or transparency there (Color, Linetype, LWeight, TRansparency), take it back (Reset), and choose which layers new viewports start frozen (Vpvisdflt). |

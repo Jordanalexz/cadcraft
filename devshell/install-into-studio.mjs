@@ -26,7 +26,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const BASE = '0.14.0';
+const BASE = '0.14.2';
 const TAG = 'cadcraft-v' + BASE;
 /** What the edition packer leaves out of a packed app (devshell/edition.mjs): sources rendered into the page or compiled already. */
 const NOT_PACKED = /^(ui|settings)\.inc$|\.md$|(^|\/)\.|^addons\/[^/]+\/test(\/|$)/;
